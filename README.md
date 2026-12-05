@@ -1,7 +1,13 @@
 # Fully automated animal-rescue reels (free)
 
-Every day, with no input from you: topic -> script (Gemini) -> 6 images (Pollinations) -> voice (edge-tts)
--> captioned 1080x1920 video with slow zoom/pan (ffmpeg) -> optional auto-post to Instagram.
+Every day, with no input from you: topic -> 6-scene story (Gemini) -> one picture per scene (Pollinations)
+-> one voice recording per scene (edge-tts) -> soothing generated music -> captioned 1080x1920 video with
+slow zoom/pan (ffmpeg) -> optional auto-post to Instagram.
+
+How the story stays consistent: Gemini writes six scenes in order (hook, problem, turning point, care, happy
+ending, call to adopt/foster/volunteer). Every scene has its own narration line, caption and a picture description of
+exactly what that line says. Each line is recorded separately, so the picture and caption change exactly when
+that line is spoken. The background music is created from scratch (no copyright issues) and dips under the voice.
 It runs on GitHub Actions, so nothing needs to stay switched on at home.
 
 ## Setup (about 20 minutes)
@@ -20,7 +26,8 @@ It runs on GitHub Actions, so nothing needs to stay switched on at home.
 - `make_reel.py` - the whole pipeline (`make`, `post`, `selftest`)
 - `topics.csv` - the queue. Edit freely. When it runs out, Gemini adds 10 new topics automatically.
 - `.github/workflows/daily.yml` - the daily schedule
-- Optional variables: `TTS_VOICE` (default en-IN-NeerjaNeural), `GEMINI_MODEL`, `IG_GRAPH_VERSION`.
+- Optional variables: `TTS_VOICE` (leave empty for the default, a warm US storyteller voice with fallbacks), `TTS_RATE` (default -6%), `GEMINI_MODEL`, `IG_GRAPH_VERSION`.
+- Optional secret `POLLINATIONS_TOKEN`: a key from the image service, which its docs say removes the small logo.
 
 ## What was tested, and what was not
 - Tested here: video assembly (1080x1920, H.264/AAC, captions, AI label), topic queue, script validation and
