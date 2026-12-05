@@ -32,7 +32,7 @@ jobs:
       - name: Make reel (script, images, voice, video)
         id: make
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.Rescue_reel }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.RESCUE_REEL || secrets.Rescue_reel }}
           POLLINATIONS_TOKEN: ${{ secrets.POLLINATIONS_TOKEN }}
           TTS_VOICE: ${{ vars.TTS_VOICE }}
         run: python make_reel.py make
