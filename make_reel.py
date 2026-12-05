@@ -83,36 +83,51 @@ def gemini_headers():
 
 
 def pick_model():
+    """Return candidate models, best first. gemini_json falls through to the next one on
+    'not found', zero free quota or other model-specific errors."""
     if os.environ.get("GEMINI_MODEL"):
-        return os.environ["GEMINI_MODEL"]
+        return [m.strip() for m in os.environ["GEMINI_MODEL"].split(",") if m.strip()]
     r = requests.get(f"{GEMINI}/models", headers=gemini_headers(), params={"pageSize": 200}, timeout=60)
     r.raise_for_status()
     names = [m["name"].split("/")[-1] for m in r.json().get("models", [])
              if "generateContent" in m.get("supportedGenerationMethods", [])]
-    for pref in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3-flash", "gemini-flash-latest"):
-        if pref in names:
-            return pref
+    prefs = ("gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-3-flash", "gemini-flash-latest",
+             "gemini-flash-lite-latest")
     skip = ("image", "tts", "live", "audio", "embedding", "robotics", "computer")
-    cands = sorted(n for n in names if "flash" in n and not any(s in n for s in skip))
-    if not cands:
+    others = sorted(n for n in names if "flash" in n and not any(x in n for x in skip) and n not in prefs)
+    ordered = [p for p in prefs if p in names] + others
+    if not ordered:
         sys.exit("No Gemini Flash text model found. Set GEMINI_MODEL manually.")
-    return cands[0]
+    return ordered[:6]
 
 
-def gemini_json(prompt, model):
+def gemini_json(prompt, models):
+    if isinstance(models, str):
+        models = [models]
     body = {"contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"responseMimeType": "application/json"}}
-    for attempt in range(5):
-        r = requests.post(f"{GEMINI}/models/{model}:generateContent", headers=gemini_headers(),
-                          data=json.dumps(body), timeout=120)
-        if r.status_code in (429, 500, 503):
-            time.sleep(15 * (attempt + 1))
-            continue
-        r.raise_for_status()
-        text = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
-        text = re.sub(r"^```(?:json)?|```$", "", text).strip()
-        return json.loads(text)
-    raise RuntimeError("Gemini kept failing (rate limit or outage).")
+    last = "no model tried"
+    for model in models:
+        for attempt in range(4):
+            r = requests.post(f"{GEMINI}/models/{model}:generateContent", headers=gemini_headers(),
+                              data=json.dumps(body), timeout=120)
+            if r.status_code == 429 and "limit: 0" in r.text:
+                last = f"{model}: no free quota ({r.text[:160]})"
+                break
+            if r.status_code in (429, 500, 503):
+                last = f"{model}: {r.status_code}"
+                time.sleep(15 * (attempt + 1))
+                continue
+            if r.status_code in (400, 403, 404):
+                last = f"{model}: {r.status_code} {r.text[:200]}"
+                break
+            r.raise_for_status()
+            text = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+            text = re.sub(r"^```(?:json)?|```$", "", text).strip()
+            log(f"  Gemini model used: {model}")
+            return json.loads(text)
+        log(f"  skipping {last}")
+    raise RuntimeError("All Gemini models failed. Last error: " + last)
 
 
 def clean_script(s):
