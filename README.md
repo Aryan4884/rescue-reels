@@ -27,7 +27,7 @@ It runs on GitHub Actions, so nothing needs to stay switched on at home.
 - `topics.csv` - the queue. Edit freely. When it runs out, Gemini adds 10 new topics automatically.
 - `.github/workflows/daily.yml` - the daily schedule
 - Optional variables: `TTS_VOICE` (leave empty for the default, a warm US storyteller voice with fallbacks), `TTS_RATE` (default -6%), `GEMINI_MODEL`, `IG_GRAPH_VERSION`.
-- Optional secret `POLLINATIONS_TOKEN`: a key from the image service, which its docs say removes the small logo.
+- Optional secret `POLLINATIONS_TOKEN`: a key from the image service, which its docs say removes the small logo. If the key has no credit or is rejected, the run says so in the log and carries on in the free anonymous mode (logo may stay).
 
 ## What was tested, and what was not
 - Tested here: video assembly (1080x1920, H.264/AAC, captions, AI label), topic queue, script validation and

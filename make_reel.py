@@ -219,14 +219,23 @@ def refill_topics(rows, model):
 
 
 # ----------------------------------------------------------------------------- images
+_use_token = bool(os.environ.get("POLLINATIONS_TOKEN", "").strip())
+
+
 def gen_image(prompt, seed, path):
+    """Try the optional key first; if the service rejects it (no credit, wrong key) carry on anonymously."""
+    global _use_token
     url = "https://image.pollinations.ai/prompt/" + quote(prompt)
     params = {"width": 432, "height": 768, "seed": seed, "safe": "true"}
-    headers = {}
-    if os.environ.get("POLLINATIONS_TOKEN"):
-        headers["Authorization"] = "Bearer " + os.environ["POLLINATIONS_TOKEN"]
-    for attempt in range(6):
+    for attempt in range(9):
+        headers = {}
+        if _use_token:
+            headers["Authorization"] = "Bearer " + os.environ["POLLINATIONS_TOKEN"].strip()
         r = requests.get(url, params=params, headers=headers, timeout=180)
+        if _use_token and r.status_code in (401, 402, 403):
+            log(f"  image key rejected ({r.status_code}: {r.text[:120]!r}); using the free anonymous mode instead")
+            _use_token = False
+            continue
         if r.status_code in (402, 429, 502, 503, 504):
             wait = min(int(r.headers.get("Retry-After", 50)), 120)
             log(f"  image service busy ({r.status_code}), waiting {wait}s")
