@@ -1,0 +1,76 @@
+name: Daily rescue reel
+
+on:
+  schedule:
+    - cron: "30 3 * * *"   # 09:00 India time
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: reel
+  cancel-in-progress: false
+
+jobs:
+  reel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ffmpeg, fonts, Python packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+          pip install -r requirements.txt
+
+      - name: Make reel (script, images, voice, video)
+        id: make
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          POLLINATIONS_TOKEN: ${{ secrets.POLLINATIONS_TOKEN }}
+          TTS_VOICE: ${{ vars.TTS_VOICE }}
+        run: python make_reel.py make
+
+      - name: Keep the video as a downloadable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: reel
+          path: output/latest/
+          retention-days: 14
+
+      - name: Publish video file to the media branch (public link for Instagram)
+        if: ${{ vars.AUTO_POST == 'true' }}
+        run: |
+          mkdir /tmp/media
+          cp output/latest/reel.mp4 "/tmp/media/${{ steps.make.outputs.media_name }}"
+          cd /tmp/media
+          git init -q -b media
+          git config user.name "reel-bot"
+          git config user.email "reel-bot@users.noreply.github.com"
+          git add .
+          git commit -qm "media"
+          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          git push -f origin media
+
+      - name: Post to Instagram
+        if: ${{ vars.AUTO_POST == 'true' }}
+        env:
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          IG_GRAPH_VERSION: ${{ vars.IG_GRAPH_VERSION }}
+          MEDIA_BASE_URL: https://raw.githubusercontent.com/${{ github.repository }}/media
+        run: python make_reel.py post
+
+      - name: Save topic queue
+        if: always()
+        run: |
+          git config user.name "reel-bot"
+          git config user.email "reel-bot@users.noreply.github.com"
+          git add topics.csv
+          git diff --cached --quiet || (git commit -m "Update topic queue" && git pull --rebase -q && git push)
