@@ -91,8 +91,8 @@ def pick_model():
     r.raise_for_status()
     names = [m["name"].split("/")[-1] for m in r.json().get("models", [])
              if "generateContent" in m.get("supportedGenerationMethods", [])]
-    prefs = ("gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-3-flash", "gemini-flash-latest",
-             "gemini-flash-lite-latest")
+    prefs = ("gemini-flash-latest", "gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3-flash",
+             "gemini-2.5-flash", "gemini-2.5-flash-lite")
     skip = ("image", "tts", "live", "audio", "embedding", "robotics", "computer")
     others = sorted(n for n in names if "flash" in n and not any(x in n for x in skip) and n not in prefs)
     ordered = [p for p in prefs if p in names] + others
@@ -230,16 +230,22 @@ def make_images(script, character, folder):
 # ----------------------------------------------------------------------------- voice
 def make_voice(text, path):
     import edge_tts
-    voice = os.environ.get("TTS_VOICE", "en-IN-NeerjaNeural")
-    for attempt in range(4):
-        try:
-            asyncio.run(edge_tts.Communicate(text, voice, rate="-5%").save(str(path)))
-            if path.exists() and path.stat().st_size > 2000:
-                return
-        except Exception as e:  # network / service hiccup
-            log(f"  voice attempt {attempt + 1} failed: {e}")
-        time.sleep(5 * (attempt + 1))
-    raise RuntimeError("Text-to-speech failed.")
+    # An empty TTS_VOICE (unset repository variable) must mean "use the default", then fall back to others.
+    voices = []
+    for v in (os.environ.get("TTS_VOICE", "").strip(), "en-IN-NeerjaNeural", "en-US-JennyNeural", "en-US-AriaNeural"):
+        if v and v not in voices:
+            voices.append(v)
+    for voice in voices:
+        for attempt in range(2):
+            try:
+                asyncio.run(edge_tts.Communicate(text, voice, rate="-5%").save(str(path)))
+                if path.exists() and path.stat().st_size > 2000:
+                    log(f"  voice used: {voice}")
+                    return
+            except Exception as e:  # invalid voice, network or service hiccup
+                log(f"  voice {voice} attempt {attempt + 1} failed: {e}")
+            time.sleep(4)
+    raise RuntimeError("Text-to-speech failed with every voice.")
 
 
 def duration(path):
