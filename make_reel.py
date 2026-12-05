@@ -2,16 +2,16 @@
 """
 Fully automated animal-rescue reel maker (free services only).
 
-  python make_reel.py make       # next topic -> 6-scene story -> images -> voice -> music -> video
+  python make_reel.py make       # next topic -> 6-scene story -> stock footage -> voice -> music -> video
   python make_reel.py post       # publish output/latest/reel.mp4 to Instagram (needs tokens)
   python make_reel.py selftest   # build a test video from placeholders (no network needed)
 
 Environment variables
   GEMINI_API_KEY      required for `make` (free key from Google AI Studio)
+  PEXELS_API_KEY      required for `make` (free key from https://www.pexels.com/api/)
   GEMINI_MODEL        optional, comma-separated list; otherwise Flash text models are auto-detected
   TTS_VOICE           optional voice name (see: edge-tts --list-voices); sensible defaults are tried
   TTS_RATE            optional speaking rate, default -6%
-  POLLINATIONS_TOKEN  optional; sent as a Bearer token with image requests
   IG_USER_ID, IG_ACCESS_TOKEN, MEDIA_BASE_URL   required for `post`
   IG_GRAPH_VERSION    optional, e.g. v23.0 (default: unversioned)
 """
@@ -25,7 +25,6 @@ import sys
 import time
 import wave
 from pathlib import Path
-from urllib.parse import quote
 
 import numpy as np
 import requests
@@ -39,30 +38,33 @@ N_SCENES = 6
 SR = 44100
 FIELDS = ["id", "topic", "character_description", "status", "video", "posted_id"]
 GEMINI = "https://generativelanguage.googleapis.com/v1beta"
-LABEL = "AI-generated story"
-STYLE = ("soft watercolor storybook illustration, warm golden light, gentle colours, same art style in every scene, "
-         "vertical composition, no text, no watermark")
+PEXELS = "https://api.pexels.com"
+LABEL = "AI-narrated story"
+GRADE = "eq=contrast=1.05:saturation=1.08,colorbalance=rm=0.03:bm=-0.025"
 
 SYSTEM_PROMPT = (
     "You write 28-40 second Instagram Reel stories for a channel that promotes animal rescue, adoption, fostering "
-    "and responsible pet care. Everything is clearly fictional or educational AI-generated storytelling and is never "
-    "presented as a real event. Write like a warm bedtime storyteller speaking to one listener: short simple "
-    "sentences, natural spoken English, gentle emotion.\n"
+    "and responsible pet care. The story is fictional or educational and is never presented as a real event. Write "
+    "like a warm bedtime storyteller speaking to one listener: short simple sentences, natural spoken English, "
+    "gentle emotion.\n"
+    "The pictures will be REAL STOCK VIDEO CLIPS found by keyword search, so write only moments that ordinary stock "
+    "footage can show (a stray puppy on a street, someone setting down a food bowl, a vet examining a dog, a family "
+    "hugging a dog, a dog sleeping on a sofa, hands signing adoption papers, a dog walking in a park). Never mention "
+    "colours, collars, markings, breeds or other details that a stock clip could not match. Refer to the animal by "
+    "its name and by words like 'the puppy'.\n"
     "Return ONLY valid JSON with these keys:\n"
     "scenes: an array of EXACTLY 6 objects, in story order, forming ONE continuous story with a clear beginning, "
     "middle and hopeful end: scene 1 a hook that creates curiosity, scene 2 the problem, scene 3 the turning point "
     "when a person or event helps, scene 4 care and progress, scene 5 the happy resolution, scene 6 a closing "
-    "message inviting viewers to adopt, foster, volunteer or support a registered local rescue. Each scene object has:\n"
+    "message inviting viewers to adopt, foster, volunteer or support a registered local rescue. Each scene has:\n"
     "  narration: 1-2 short sentences (8-20 words) that the narrator says. Each scene continues directly from the "
-    "previous one, uses the animal's name, and never repeats earlier lines.\n"
-    "  caption: the key phrase of that narration, max 8 words, shown on screen.\n"
-    "  visual: a self-contained picture description (25-60 words) of EXACTLY what that scene's narration says is "
-    "happening at that moment: the setting, the people or objects involved, the action, the mood, the time of day. "
-    "Show what the narration mentions (for example a kind woman putting down a bowl of food, a vet gently examining "
-    "the puppy, a family's cosy home), not just the animal. Change the setting, framing and pose from scene to scene. "
-    "Whenever the animal appears, describe it with exactly these words: {CHARACTER}. People are shown from behind, at "
-    "a distance or with kind faces. No text, logos, injury, cruelty or blood.\n"
-    "caption: an Instagram caption (max 45 words) that includes the phrase 'AI-generated story' and a call to "
+    "previous one and never repeats earlier lines.\n"
+    "  search: 2-4 plain English words to search a stock-video site for exactly what the viewer should see while "
+    "this line is spoken, for example 'stray puppy street', 'woman feeding dog', 'vet examining puppy', 'family "
+    "hugging dog'. Every scene must use a different search.\n"
+    "  fallback_search: 1-3 broader words in case the first search finds nothing, for example 'puppy' or "
+    "'veterinarian'.\n"
+    "caption: an Instagram caption (max 45 words) that includes the phrase 'AI-narrated story' and a call to "
     "adopt, foster, volunteer or support a registered local rescue; never ask for donations to any person or "
     "account.\n"
     "hashtags: array of 4 relevant hashtags.\n"
@@ -156,17 +158,15 @@ def clean_script(s):
     out = []
     for i, sc in enumerate(scenes[:N_SCENES]):
         narr = " ".join(str(sc.get("narration", "")).split())
-        cap = " ".join(str(sc.get("caption", "")).split())
-        vis = " ".join(str(sc.get("visual", "")).split())
+        search = " ".join(str(sc.get("search", "")).split())
+        fallback = " ".join(str(sc.get("fallback_search", "")).split()) or "dog"
         if not 4 <= len(narr.split()) <= 34:
             raise ValueError(f"scene {i + 1}: narration has {len(narr.split())} words")
-        if len(vis) < 40:
-            raise ValueError(f"scene {i + 1}: visual description too short")
-        if not cap:
-            cap = " ".join(narr.split()[:8])
-        out.append({"narration": narr, "caption": " ".join(cap.split()[:9]), "visual": vis})
-    if len({o["visual"] for o in out}) < N_SCENES:
-        raise ValueError("duplicate visuals")
+        if not 3 <= len(search) <= 60:
+            raise ValueError(f"scene {i + 1}: bad search phrase {search!r}")
+        out.append({"narration": narr, "search": search, "fallback_search": fallback})
+    if len({o["search"].lower() for o in out}) < N_SCENES - 1:
+        raise ValueError("scenes reuse the same search")
     total = sum(len(o["narration"].split()) for o in out)
     if not 45 <= total <= 170:
         raise ValueError(f"story has {total} words")
@@ -187,8 +187,8 @@ def clean_script(s):
 
 
 def write_script(topic, character, model):
-    prompt = (SYSTEM_PROMPT.replace("{CHARACTER}", character) +
-              f"\n\nTopic: {topic}\n\nThe animal character (name it in the story): {character}")
+    prompt = (SYSTEM_PROMPT + f"\n\nTopic: {topic}\n\nThe animal character (use only its name and kind of animal, "
+              f"nothing about its looks): {character.split(',')[0]}")
     last = None
     for attempt in range(4):
         try:
@@ -205,7 +205,7 @@ def refill_topics(rows, model):
     existing = "; ".join(r["topic"] for r in rows[-15:])
     prompt = (
         "Suggest 10 new short-video topics for a channel promoting animal rescue, adoption, fostering and "
-        "responsible pet care, told as gentle fictional AI-generated stories or practical educational tips. "
+        "responsible pet care, told as gentle fictional stories or practical educational tips. "
         f"Avoid repeating these: {existing}. Return ONLY a JSON array of 10 strings."
     )
     topics = gemini_json(prompt, model)
@@ -218,54 +218,102 @@ def refill_topics(rows, model):
     return rows
 
 
-# ----------------------------------------------------------------------------- images
-_use_token = bool(os.environ.get("POLLINATIONS_TOKEN", "").strip())
-
-
-def gen_image(prompt, seed, path):
-    """Try the optional key first; if the service rejects it (no credit, wrong key) carry on anonymously."""
-    global _use_token
-    url = "https://image.pollinations.ai/prompt/" + quote(prompt)
-    params = {"width": 432, "height": 768, "seed": seed, "safe": "true"}
-    for attempt in range(9):
-        headers = {}
-        if _use_token:
-            headers["Authorization"] = "Bearer " + os.environ["POLLINATIONS_TOKEN"].strip()
-        r = requests.get(url, params=params, headers=headers, timeout=180)
-        if _use_token and r.status_code in (401, 402, 403):
-            log(f"  image key rejected ({r.status_code}: {r.text[:120]!r}); using the free anonymous mode instead")
-            _use_token = False
+# ----------------------------------------------------------------------------- stock footage (Pexels)
+def pexels_get(path, params):
+    key = os.environ.get("PEXELS_API_KEY", "").strip()
+    if not key:
+        sys.exit("PEXELS_API_KEY is not set. Get a free key at https://www.pexels.com/api/ and add it as a "
+                 "repository secret named PEXELS_API_KEY.")
+    for attempt in range(3):
+        r = requests.get(PEXELS + path, headers={"Authorization": key}, params=params, timeout=60)
+        if r.status_code == 429:
+            log("  Pexels rate limit, waiting 60s")
+            time.sleep(60)
             continue
-        if r.status_code in (402, 429, 502, 503, 504):
-            wait = min(int(r.headers.get("Retry-After", 50)), 120)
-            log(f"  image service busy ({r.status_code}), waiting {wait}s")
-            time.sleep(wait)
-            continue
+        if r.status_code in (401, 403):
+            sys.exit(f"Pexels rejected the API key ({r.status_code}). Check the PEXELS_API_KEY secret.")
         r.raise_for_status()
-        path.write_bytes(r.content)
-        with Image.open(path) as im:
-            im.load()
-            if im.width < 200:
-                raise RuntimeError("image too small")
-        return
-    raise RuntimeError("Image service kept refusing requests.")
+        time.sleep(0.4)
+        return r.json()
+    raise RuntimeError("Pexels kept rate-limiting.")
 
 
-def image_prompt(visual):
-    return (visual.strip().rstrip(".") + ". " + STYLE)[:700]
+def find_video(query, used):
+    for orient in ("portrait", None):
+        params = {"query": query, "per_page": 20, "size": "medium"}
+        if orient:
+            params["orientation"] = orient
+        for v in pexels_get("/v1/videos/search", params).get("videos", []):
+            if v["id"] in used or not 4 <= v.get("duration", 0) <= 45:
+                continue
+            files = [f for f in v.get("video_files", [])
+                     if f.get("file_type") == "video/mp4" and f.get("width") and f.get("height") and f.get("link")]
+            good = [f for f in files if min(f["width"], f["height"]) >= 720 and max(f["width"], f["height"]) <= 2600]
+            if good:
+                f = min(good, key=lambda f: abs(min(f["width"], f["height"]) - 1080))
+                return {"id": v["id"], "url": f["link"], "credit": v.get("user", {}).get("name", "")}
+    return None
 
 
-def make_images(script, topic_id, folder):
-    base = (int(topic_id) * 101) % 90000 if str(topic_id).isdigit() else 7
-    paths = []
+def find_photo(query, used):
+    data = pexels_get("/v1/search", {"query": query, "per_page": 15, "orientation": "portrait"})
+    for p in data.get("photos", []):
+        if p["id"] in used:
+            continue
+        src = p.get("src", {})
+        url = src.get("portrait") or src.get("large2x")
+        if url:
+            return {"id": p["id"], "url": url, "credit": p.get("photographer", "")}
+    return None
+
+
+def download(url, path):
+    with requests.get(url, stream=True, timeout=180) as r:
+        r.raise_for_status()
+        with open(path, "wb") as f:
+            for chunk in r.iter_content(1 << 20):
+                f.write(chunk)
+
+
+def make_card(text, path):
+    """Last-resort picture if no stock footage is found: a soft warm gradient."""
+    arr = np.zeros((H, W, 3), dtype=np.uint8)
+    top, bottom = np.array([255, 224, 190]), np.array([238, 150, 120])
+    for c in range(3):
+        arr[:, :, c] = np.linspace(top[c], bottom[c], H)[:, None]
+    Image.fromarray(arr).save(path, quality=92)
+
+
+def fetch_footage(script, folder):
+    used, media = set(), []
     for i, sc in enumerate(script["scenes"]):
-        p = folder / f"scene{i + 1}.jpg"
-        log(f"  image {i + 1}/{N_SCENES}: {sc['visual'][:70]}...")
-        gen_image(image_prompt(sc["visual"]), base + i * 7919, p)  # new seed per scene = real variety
-        paths.append(p)
-        if i < N_SCENES - 1:
-            time.sleep(46)  # provider asks for >= 45 s between anonymous requests
-    return paths
+        queries = [sc["search"], sc["fallback_search"]]
+        item, kind = None, None
+        for q in queries:
+            item = find_video(q, used)
+            if item:
+                kind = "video"
+                log(f"  scene {i + 1}: video for {q!r}")
+                break
+        if not item:
+            for q in queries:
+                item = find_photo(q, used)
+                if item:
+                    kind = "photo"
+                    log(f"  scene {i + 1}: photo for {q!r} (no video found)")
+                    break
+        if item:
+            ext = "mp4" if kind == "video" else "jpg"
+            path = folder / f"source{i + 1}.{ext}"
+            download(item["url"], path)
+            used.add(item["id"])
+            media.append({"kind": kind, "path": path, "credit": item["credit"]})
+        else:
+            log(f"  scene {i + 1}: nothing found for {queries}, using a plain background")
+            path = folder / f"source{i + 1}.jpg"
+            make_card(sc["narration"], path)
+            media.append({"kind": "photo", "path": path, "credit": ""})
+    return media
 
 
 # ----------------------------------------------------------------------------- voice
@@ -426,25 +474,47 @@ def wrap(text, font, draw, max_w):
     return lines
 
 
-def caption_overlay(text, path):
-    """Transparent full-frame PNG: caption in the lower-middle, plus a small AI label at the top."""
+def chunk_png(text, path):
+    """Transparent full-frame PNG with one short, bold subtitle chunk in the lower-middle."""
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    font = load_font(66)
-    lines = wrap(text, font, d, W - 200)
-    lh = int(font.size * 1.3)
-    block_h = len(lines) * lh + 56
-    top = 1190
-    d.rounded_rectangle((70, top, W - 70, top + block_h), radius=36, fill=(0, 0, 0, 150))
+    font = load_font(96)
+    lines = wrap(text.upper(), font, d, W - 150)
+    lh = int(font.size * 1.18)
+    y0 = 1230 - (len(lines) * lh) // 2
     for i, ln in enumerate(lines):
-        tw = d.textlength(ln, font=font)
-        d.text(((W - tw) / 2, top + 28 + i * lh), ln, font=font, fill=(255, 255, 255, 255),
-               stroke_width=2, stroke_fill=(0, 0, 0, 255))
-    small = load_font(38)
-    tw = d.textlength(LABEL, font=small)
-    d.rounded_rectangle((60, 250, 60 + tw + 48, 250 + 66), radius=33, fill=(0, 0, 0, 140))
-    d.text((84, 260), LABEL, font=small, fill=(255, 255, 255, 255))
+        x = (W - d.textlength(ln, font=font)) / 2
+        y = y0 + i * lh
+        d.text((x + 4, y + 6), ln, font=font, fill=(0, 0, 0, 150), stroke_width=8, stroke_fill=(0, 0, 0, 150))  # soft shadow
+        d.text((x, y), ln, font=font, fill=(255, 255, 255, 255), stroke_width=7, stroke_fill=(20, 20, 20, 255))
     img.save(path)
+
+
+def chunk_words(text, max_words=3):
+    chunks, cur = [], []
+    for w in text.split():
+        cur.append(w)
+        if len(cur) >= max_words or re.search(r"[.,!?;:]$", w):
+            chunks.append(" ".join(cur))
+            cur = []
+    if cur:
+        if chunks and len(cur) == 1 and len(chunks[-1].split()) < max_words:
+            chunks[-1] += " " + cur[0]
+        else:
+            chunks.append(" ".join(cur))
+    return chunks
+
+
+def chunk_times(chunks, start, spoken):
+    """Spread subtitle chunks over the spoken part of the scene in proportion to their length."""
+    weights = [len(c) + (4 if re.search(r"[.,!?;:]$", c) else 0) for c in chunks]
+    tot, t, out = sum(weights), start, []
+    for c, wgt in zip(chunks, weights):
+        d = spoken * wgt / tot
+        out.append((c, t, t + d))
+        t += d
+    out[-1] = (out[-1][0], out[-1][1], out[-1][2] + 0.25)
+    return out
 
 
 def cover_resize(src, dst):
@@ -470,35 +540,66 @@ def run(cmd):
         raise RuntimeError("ffmpeg failed:\n" + r.stderr[-1500:])
 
 
-def assemble(images, captions, voice_paths, out_path, work, seed=1):
-    n = len(images)
-    lead = [0.6] + [0.25] * (n - 1)          # silence before each line
+def build_clip(i, media, timed, nframes, out, work):
+    """One scene: real footage (or a slow-moving photo) graded, with speech-timed subtitle chunks on top."""
+    dur = nframes / FPS
+    cmd = ["ffmpeg", "-y", "-loglevel", "error"]
+    if media["kind"] == "video":
+        cmd += ["-stream_loop", "-1", "-i", str(media["path"])]
+        bg = (f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={FPS},setsar=1,"
+              f"{GRADE}[b0]")
+    else:
+        base = work / f"base{i}.jpg"
+        cover_resize(media["path"], base)
+        cmd += ["-i", str(base)]
+        z, x, y = (m.replace("{n}", str(nframes)) for m in MOTIONS[i % len(MOTIONS)])
+        bg = (f"[0:v]scale=1620:2880,zoompan=z='{z}':x='{x}':y='{y}':d={nframes}:s={W}x{H}:fps={FPS},"
+              f"setsar=1,{GRADE}[b0]")
+    chain, prev = [bg], "b0"
+    for k, (text, s, e) in enumerate(timed):
+        p = work / f"cap{i}_{k}.png"
+        chunk_png(text, p)
+        cmd += ["-loop", "1", "-framerate", str(FPS), "-t", f"{dur:.3f}", "-i", str(p)]
+        chain.append(f"[{prev}][{k + 1}:v]overlay=0:0:enable='between(t,{s:.3f},{e:.3f})'[b{k + 1}]")
+        prev = f"b{k + 1}"
+    chain.append(f"[{prev}]format=yuv420p[o]")
+    cmd += ["-filter_complex", ";".join(chain), "-map", "[o]", "-frames:v", str(nframes),
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-an", str(out)]
+    run(cmd)
+
+
+def assemble(media, narrations, voice_paths, out_path, work, seed=1):
+    n = len(media)
+    lead = [0.6] + [0.35] * (n - 1)          # silence before each line (lets the dissolve finish first)
     tail = [0.45] * (n - 1) + [1.8]          # breathing space after each line, longer ending for the music
+    ov = 0.3                                  # dissolve between scenes
     spoken = [duration(p) for p in voice_paths]
     length = [lead[i] + spoken[i] + tail[i] for i in range(n)]
     bounds = [0.0]
     for L in length:
         bounds.append(bounds[-1] + L)
     total = bounds[-1]
-    frames = [round(bounds[i + 1] * FPS) - round(bounds[i] * FPS) for i in range(n)]
 
-    # one video clip per scene, exactly as long as that scene's narration
     clips = []
-    for i, (img, cap, nf) in enumerate(zip(images, captions, frames)):
-        base, ov, clip = work / f"base{i}.jpg", work / f"cap{i}.png", work / f"clip{i}.mp4"
-        cover_resize(img, base)
-        caption_overlay(cap, ov)
-        z, x, y = (m.replace("{n}", str(nf)) for m in MOTIONS[i % len(MOTIONS)])
-        fc = (f"[0:v]scale=1620:2880,zoompan=z='{z}':x='{x}':y='{y}':d={nf}:s={W}x{H}:fps={FPS}[z];"
-              f"[1:v]format=rgba[c];[z][c]overlay=0:0:shortest=1,format=yuv420p[o]")
-        run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(base), "-loop", "1", "-framerate", str(FPS),
-             "-i", str(ov), "-filter_complex", fc, "-map", "[o]", "-frames:v", str(nf),
-             "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", str(clip)])
+    for i in range(n):
+        timed = chunk_times(chunk_words(narrations[i]), lead[i], spoken[i])
+        clip = work / f"clip{i}.mp4"
+        build_clip(i, media[i], timed, round((length[i] + ov) * FPS), clip, work)
         clips.append(clip)
-    lst = work / "clips.txt"
-    lst.write_text("".join(f"file '{c.name}'\n" for c in clips))
+
+    # join the scenes with soft dissolves, fade in at the start and out at the end
+    cmd = ["ffmpeg", "-y", "-loglevel", "error"]
+    for c in clips:
+        cmd += ["-i", str(c)]
+    parts, cur = [], "[0:v]"
+    for j in range(1, n):
+        parts.append(f"{cur}[{j}:v]xfade=transition=fade:duration={ov}:offset={bounds[j]:.3f}[x{j}]")
+        cur = f"[x{j}]"
+    parts.append(f"{cur}fade=t=in:st=0:d=0.3,fade=t=out:st={total - 0.6:.3f}:d=0.6,format=yuv420p[v]")
     silent = work / "silent.mp4"
-    run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(silent)])
+    cmd += ["-filter_complex", ";".join(parts), "-map", "[v]", "-t", f"{total:.3f}",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", str(silent)]
+    run(cmd)
 
     # narration track: each line placed at the start of its scene
     cmd = ["ffmpeg", "-y", "-loglevel", "error"]
@@ -526,6 +627,14 @@ def assemble(images, captions, voice_paths, out_path, work, seed=1):
     return total
 
 
+def credit_line(media):
+    names = []
+    for m in media:
+        if m.get("credit") and m["credit"] not in names:
+            names.append(m["credit"])
+    return ("Footage: Pexels (" + ", ".join(names) + ") - pexels.com") if names else ""
+
+
 # ----------------------------------------------------------------------------- commands
 def cmd_make():
     model = pick_model()
@@ -541,16 +650,18 @@ def cmd_make():
     folder.mkdir(parents=True, exist_ok=True)
 
     script = write_script(row["topic"], row["character_description"], model)
-    (folder / "script.json").write_text(json.dumps(script, indent=2, ensure_ascii=False))
     for i, sc in enumerate(script["scenes"], 1):
-        log(f"  scene {i}: {sc['narration']}")
-    images = make_images(script, row["id"], folder)
+        log(f"  scene {i}: {sc['narration']}   [search: {sc['search']}]")
+    media = fetch_footage(script, folder)
     voices = make_scene_voices(script, folder)
     video = folder / "reel.mp4"
-    total = assemble(images, [s["caption"] for s in script["scenes"]], voices, video, folder,
+    total = assemble(media, [s["narration"] for s in script["scenes"]], voices, video, folder,
                      seed=int(row["id"]) if row["id"].isdigit() else 1)
 
-    caption = script["caption"].strip() + "\n\n" + " ".join(script["hashtags"])
+    credit = credit_line(media)
+    caption = script["caption"].strip() + ("\n\n" + credit if credit else "") + "\n\n" + " ".join(script["hashtags"])
+    script["footage"] = [{"kind": m["kind"], "credit": m["credit"]} for m in media]
+    (folder / "script.json").write_text(json.dumps(script, indent=2, ensure_ascii=False))
     latest = OUT / "latest"
     latest.mkdir(parents=True, exist_ok=True)
     media_name = f"reel-{row['id']}-{int(time.time())}.mp4"
@@ -607,27 +718,37 @@ def cmd_post():
 
 
 def cmd_selftest():
-    """Offline test: placeholder pictures, stand-in voice bursts, real music + mixing."""
+    """Offline test: stand-in footage (portrait video, short landscape video, photo, plain card), stand-in
+    voice, real music and mixing."""
     folder = OUT / "selftest"
     folder.mkdir(parents=True, exist_ok=True)
-    caps = ["A shy puppy hid in the shadows", "Biscuit felt cold and hungry", "Then a kind woman stopped",
-            "A warm bowl, a soft blanket", "The vet said he was healing", "Adopt. Foster. Volunteer."]
-    colors = [(70, 60, 90), (110, 90, 70), (210, 170, 120), (230, 200, 150), (150, 190, 210), (240, 210, 160)]
-    images, voices = [], []
-    for i, c in enumerate(colors):
-        im = Image.new("RGB", (432, 768), c)
-        ImageDraw.Draw(im).ellipse((116, 284, 316, 484), fill=(90, 60, 40))
-        p = folder / f"scene{i + 1}.jpg"
-        im.save(p)
-        images.append(p)
+    narr = ["Nobody noticed the tiny puppy shivering behind the old door.",
+            "Biscuit had not eaten since morning, and the rain was getting heavier.",
+            "Then a kind woman noticed him and knelt down very slowly.",
+            "She set down a warm bowl of food, and Biscuit ate every bite.",
+            "At the vet, he got a gentle check-up and a soft blanket to sleep on.",
+            "Rescue gave Biscuit a second chance. Adopt, foster or volunteer near you."]
+    pv, lv, ph, cd = folder / "src_portrait.mp4", folder / "src_landscape.mp4", folder / "src_photo.jpg", folder / "src_card.jpg"
+    run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", f"testsrc2=size={W}x{H}:rate=30:duration=9",
+         "-pix_fmt", "yuv420p", str(pv)])
+    run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=24:duration=3",
+         "-pix_fmt", "yuv420p", str(lv)])  # shorter than its scene: must loop
+    im = Image.new("RGB", (800, 1200), (120, 160, 200))
+    ImageDraw.Draw(im).ellipse((200, 400, 600, 800), fill=(90, 60, 40))
+    im.save(ph)
+    make_card("", cd)
+    media = [{"kind": "video", "path": pv, "credit": "Test A"}, {"kind": "video", "path": lv, "credit": "Test B"},
+             {"kind": "video", "path": pv, "credit": "Test A"}, {"kind": "photo", "path": ph, "credit": "Test C"},
+             {"kind": "video", "path": lv, "credit": ""}, {"kind": "photo", "path": cd, "credit": ""}]
+    voices = []
+    for i in range(6):
         v = folder / f"voice{i + 1}.wav"  # speech-like stand-in: a 180 Hz tone with a 4 Hz wobble
-        d = 3.2 + 0.5 * i
         run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
-             f"sine=frequency=180:duration={d},tremolo=f=4:d=0.8,volume=0.5", str(v)])
+             f"sine=frequency=180:duration={2.8 + 0.4 * i},tremolo=f=4:d=0.8,volume=0.5", str(v)])
         voices.append(v)
     out = folder / "reel.mp4"
-    total = assemble(images, caps, voices, out, folder, seed=2)
-    log(f"Selftest video: {out} ({total:.1f}s)")
+    total = assemble(media, narr, voices, out, folder, seed=2)
+    log(f"Selftest video: {out} ({total:.1f}s)  credit line: {credit_line(media)}")
 
 
 if __name__ == "__main__":

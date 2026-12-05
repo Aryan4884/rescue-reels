@@ -33,7 +33,7 @@ jobs:
         id: make
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.RESCUE_REEL || secrets.Rescue_reel }}
-          POLLINATIONS_TOKEN: ${{ secrets.POLLINATIONS_TOKEN }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
           TTS_VOICE: ${{ vars.TTS_VOICE }}
         run: python make_reel.py make
 
