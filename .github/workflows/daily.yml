@@ -34,6 +34,8 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.RESCUE_REEL || secrets.Rescue_reel }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          IMAGE_SOURCE: ${{ vars.IMAGE_SOURCE }}
+          IMAGE_MODEL: ${{ vars.IMAGE_MODEL }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
           TTS_VOICE: ${{ vars.TTS_VOICE }}
         run: python make_reel.py make

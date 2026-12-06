@@ -23,6 +23,18 @@ and no on-screen label; the caption says "AI-narrated story" and credits the foo
    `IG_ACCESS_TOKEN`, then add a repository **variable** `AUTO_POST` = `true`.
    Until then the reel is produced daily and you can post it yourself.
 
+## Optional upgrade: AI illustrations (about 6 USD / 500 INR a month)
+Free by default (stock footage). To get an AI picture drawn for each scene instead, turn on billing for the Google
+project behind your Gemini key (Gemini image models are not on the free tier), then add a repository **variable**
+(Settings -> Secrets and variables -> Actions -> Variables) named `IMAGE_SOURCE` with the value `ai`.
+- Six pictures a day at the cheapest Gemini image rate is roughly 0.20 USD a day (price from Google's pricing page;
+  check the current one). A failed picture may be retried on another model, so allow a little extra.
+- The first picture is sent as a reference so the animal stays recognisable in later scenes.
+- If the key cannot generate images, the run says so in the log and uses stock footage instead (no charge).
+- The caption then says "AI-generated story". Set a budget alert in Google Cloud Billing; alerts warn but do not
+  stop spending. Remove the variable (or set it to `stock`) to go back to free.
+- Optional variable `IMAGE_MODEL` overrides the automatically chosen image model.
+
 ## Files
 - `make_reel.py` - the whole pipeline (`make`, `post`, `selftest`)
 - `topics.csv` - the queue. Edit freely. When it runs out, Gemini adds 10 new topics automatically.

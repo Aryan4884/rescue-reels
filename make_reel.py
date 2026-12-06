@@ -10,6 +10,8 @@ Environment variables
   GEMINI_API_KEY      required for `make` (free key from Google AI Studio)
   PIXABAY_API_KEY     required for `make` (free key: sign up at https://pixabay.com/api/docs/)
   PEXELS_API_KEY      optional extra source (Pexels has paused new keys)
+  IMAGE_SOURCE        optional: set to `ai` for AI pictures from a paid Gemini image model (default: stock footage)
+  IMAGE_MODEL         optional image model override
   GEMINI_MODEL        optional, comma-separated list; otherwise Flash text models are auto-detected
   TTS_VOICE           optional voice name (see: edge-tts --list-voices); sensible defaults are tried
   TTS_RATE            optional speaking rate, default -6%
@@ -17,6 +19,7 @@ Environment variables
   IG_GRAPH_VERSION    optional, e.g. v23.0 (default: unversioned)
 """
 import asyncio
+import base64
 import csv
 import json
 import os
@@ -42,13 +45,15 @@ GEMINI = "https://generativelanguage.googleapis.com/v1beta"
 PEXELS = "https://api.pexels.com"
 LABEL = "AI-narrated story"
 GRADE = "eq=contrast=1.05:saturation=1.08,colorbalance=rm=0.03:bm=-0.025"
+STYLE = ("soft watercolor storybook illustration, warm golden light, gentle colours, same art style in every scene, "
+         "vertical 9:16 composition, no text, no logos, no watermark")
 
 SYSTEM_PROMPT = (
     "You write 28-40 second Instagram Reel stories for a channel that promotes animal rescue, adoption, fostering "
     "and responsible pet care. The story is fictional or educational and is never presented as a real event. Write "
     "like a warm bedtime storyteller speaking to one listener: short simple sentences, natural spoken English, "
     "gentle emotion.\n"
-    "The pictures will be REAL STOCK VIDEO CLIPS found by keyword search, so write only moments that ordinary stock "
+    "The pictures will be either REAL STOCK VIDEO CLIPS found by keyword search or AI illustrations drawn from a description, so write only moments that ordinary stock "
     "footage can show (a stray puppy on a street, someone setting down a food bowl, a vet examining a dog, a family "
     "hugging a dog, a dog sleeping on a sofa, hands signing adoption papers, a dog walking in a park). Never mention "
     "colours, collars, markings, breeds or other details that a stock clip could not match. Refer to the animal by "
@@ -65,6 +70,11 @@ SYSTEM_PROMPT = (
     "hugging dog'. Every scene must use a different search.\n"
     "  fallback_search: 1-3 broader words in case the first search finds nothing, for example 'puppy' or "
     "'veterinarian'.\n"
+    "  visual: a self-contained picture description (30-60 words) of EXACTLY what this scene's narration says is "
+    "happening: the setting, the people or objects, the action, the mood and the time of day, from a clear camera "
+    "angle. Change the setting and framing from scene to scene. Whenever the animal appears, describe it with exactly "
+    "these words: {CHARACTER}. People are shown from behind, at a distance or with kind faces. No text, logos, "
+    "injury, cruelty or blood.\n"
     "caption: an Instagram caption (max 45 words) that includes the phrase 'AI-narrated story' and a call to "
     "adopt, foster, volunteer or support a registered local rescue; never ask for donations to any person or "
     "account.\n"
@@ -161,11 +171,14 @@ def clean_script(s):
         narr = " ".join(str(sc.get("narration", "")).split())
         search = " ".join(str(sc.get("search", "")).split())
         fallback = " ".join(str(sc.get("fallback_search", "")).split()) or "dog"
+        visual = " ".join(str(sc.get("visual", "")).split())
         if not 4 <= len(narr.split()) <= 34:
             raise ValueError(f"scene {i + 1}: narration has {len(narr.split())} words")
         if not 3 <= len(search) <= 60:
             raise ValueError(f"scene {i + 1}: bad search phrase {search!r}")
-        out.append({"narration": narr, "search": search, "fallback_search": fallback})
+        if len(visual) < 30:
+            raise ValueError(f"scene {i + 1}: visual description too short")
+        out.append({"narration": narr, "search": search, "fallback_search": fallback, "visual": visual})
     if len({o["search"].lower() for o in out}) < N_SCENES - 1:
         raise ValueError("scenes reuse the same search")
     total = sum(len(o["narration"].split()) for o in out)
@@ -188,8 +201,9 @@ def clean_script(s):
 
 
 def write_script(topic, character, model):
-    prompt = (SYSTEM_PROMPT + f"\n\nTopic: {topic}\n\nThe animal character (use only its name and kind of animal, "
-              f"nothing about its looks): {character.split(',')[0]}")
+    prompt = (SYSTEM_PROMPT.replace("{CHARACTER}", character) +
+              f"\n\nTopic: {topic}\n\nThe animal character: {character}\nIn the narration use only its name and "
+              "kind of animal, never its looks; its looks appear only in each scene's visual.")
     last = None
     for attempt in range(4):
         try:
@@ -322,6 +336,88 @@ class Pexels:
         return None
 
 
+class AiImages:
+    """Optional upgrade (set IMAGE_SOURCE=ai): AI illustrations from a paid Gemini image model.
+    The first picture is sent along as a reference so the animal stays recognisable. If the key cannot
+    generate images (e.g. free tier), it switches itself off and stock footage is used instead."""
+    VARIANTS = [{"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": "9:16"}},
+                {"responseModalities": ["TEXT", "IMAGE"], "imageConfig": {"aspectRatio": "9:16"}},
+                {"responseModalities": ["TEXT", "IMAGE"]}]
+    OFF = re.compile(r"free.?tier|billing|limit: 0|permission|not available|not enabled|quota", re.I)
+
+    def __init__(self):
+        self.on = os.environ.get("IMAGE_SOURCE", "").strip().lower() == "ai"
+        self.models, self.variant, self.ref = None, None, None
+
+    def _discover(self):
+        if os.environ.get("IMAGE_MODEL", "").strip():
+            return [m.strip() for m in os.environ["IMAGE_MODEL"].split(",") if m.strip()]
+        r = requests.get(f"{GEMINI}/models", headers=gemini_headers(), params={"pageSize": 200}, timeout=60)
+        r.raise_for_status()
+        names = [m["name"].split("/")[-1] for m in r.json().get("models", [])
+                 if "generateContent" in m.get("supportedGenerationMethods", [])]
+        skip = ("tts", "imagen", "veo", "live", "audio", "embedding", "pro", "video")
+        cands = [n for n in names if "image" in n and not any(x in n for x in skip)]
+        return sorted(cands, key=lambda n: (0 if "lite" in n else 1, n))[:3]
+
+    def _call(self, model, prompt):
+        parts = [{"text": prompt}]
+        if self.ref:
+            mime = "image/png" if self.ref.suffix == ".png" else "image/jpeg"
+            parts.append({"inline_data": {"mime_type": mime, "data": base64.b64encode(self.ref.read_bytes()).decode()}})
+        for cfg in ([self.variant] if self.variant else self.VARIANTS):
+            for attempt in range(2):
+                r = requests.post(f"{GEMINI}/models/{model}:generateContent", headers=gemini_headers(),
+                                  data=json.dumps({"contents": [{"parts": parts}], "generationConfig": cfg}), timeout=180)
+                if r.status_code == 404:
+                    return None
+                if r.status_code == 403 or (r.status_code in (400, 429) and self.OFF.search(r.text)):
+                    log(f"  AI images not available on this key ({r.status_code}): {r.text[:140]!r}")
+                    return "OFF"
+                if r.status_code == 400:
+                    break  # this request variant is not accepted; try the next one
+                if r.status_code == 429 or r.status_code >= 500:
+                    time.sleep(20)
+                    continue
+                if not r.ok:
+                    log(f"  image request failed ({r.status_code}): {r.text[:140]!r}")
+                    return None
+                for part in r.json().get("candidates", [{}])[0].get("content", {}).get("parts", []):
+                    inline = part.get("inlineData") or part.get("inline_data")
+                    if inline and inline.get("data"):
+                        self.variant = cfg
+                        return base64.b64decode(inline["data"])
+                log("  model returned no picture for this scene")
+                return None
+        return None
+
+    def generate(self, visual, path):
+        if not self.on:
+            return False
+        if self.models is None:
+            self.models = self._discover()
+            log("  AI image models:", self.models or "none found")
+        if not self.models:
+            self.on = False
+            return False
+        prompt = f"{visual.strip()} Style: {STYLE}."
+        if self.ref:
+            prompt = "Draw the same animal character in the same art style as the reference image. " + prompt
+        for model in self.models:
+            data = self._call(model, prompt)
+            if data == "OFF":
+                self.on = False
+                return False
+            if data:
+                path.write_bytes(data)
+                with Image.open(path) as im:
+                    im.load()
+                if self.ref is None:
+                    self.ref = path
+                return True
+        return False
+
+
 def download(url, path):
     with requests.get(url, stream=True, timeout=(30, 300)) as r:
         r.raise_for_status()
@@ -341,12 +437,21 @@ def make_card(text, path):
 
 def fetch_footage(script, folder):
     providers = [p for p in (Pexels(), Pixabay()) if p.enabled()]
-    if not providers:
+    ai = AiImages()
+    if not providers and not ai.on:
         sys.exit("No stock-footage key found. Get a free key at https://pixabay.com/api/docs/ (sign up, the key "
                  "shows on that page) and add it as a repository secret named PIXABAY_API_KEY.")
-    log("  footage sources:", ", ".join(p.name for p in providers))
+    log("  footage sources:", ", ".join(p.name for p in providers) or "none",
+        "| AI images:", "on" if ai.on else "off")
     used, media = set(), []
     for i, sc in enumerate(script["scenes"]):
+        if ai.on:
+            ipath = folder / f"source{i + 1}.png"
+            if ai.generate(sc["visual"], ipath):
+                log(f"  scene {i + 1}: AI image")
+                media.append({"kind": "photo", "path": ipath, "credit": "", "source": "AI image"})
+                continue
+            log(f"  scene {i + 1}: AI image not available, using stock footage")
         queries = [sc["search"], sc["fallback_search"]]
         item, kind, source = None, None, None
         for q in queries:
@@ -727,6 +832,8 @@ def cmd_make():
                      seed=int(row["id"]) if row["id"].isdigit() else 1)
 
     credit = credit_line(media)
+    if any(m.get("source") == "AI image" for m in media):  # pictures are AI too, say so accurately
+        script["caption"] = re.sub(r"AI-narrated story", "AI-generated story", script["caption"], flags=re.I)
     caption = script["caption"].strip() + ("\n\n" + credit if credit else "") + "\n\n" + " ".join(script["hashtags"])
     script["footage"] = [{"kind": m["kind"], "credit": m["credit"]} for m in media]
     (folder / "script.json").write_text(json.dumps(script, indent=2, ensure_ascii=False))
