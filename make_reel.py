@@ -8,7 +8,8 @@ Fully automated animal-rescue reel maker (free services only).
 
 Environment variables
   GEMINI_API_KEY      required for `make` (free key from Google AI Studio)
-  PEXELS_API_KEY      required for `make` (free key from https://www.pexels.com/api/)
+  PIXABAY_API_KEY     required for `make` (free key: sign up at https://pixabay.com/api/docs/)
+  PEXELS_API_KEY      optional extra source (Pexels has paused new keys)
   GEMINI_MODEL        optional, comma-separated list; otherwise Flash text models are auto-detected
   TTS_VOICE           optional voice name (see: edge-tts --list-voices); sensible defaults are tried
   TTS_RATE            optional speaking rate, default -6%
@@ -218,57 +219,111 @@ def refill_topics(rows, model):
     return rows
 
 
-# ----------------------------------------------------------------------------- stock footage (Pexels)
-def pexels_get(path, params):
-    key = os.environ.get("PEXELS_API_KEY", "").strip()
-    if not key:
-        sys.exit("PEXELS_API_KEY is not set. Get a free key at https://www.pexels.com/api/ and add it as a "
-                 "repository secret named PEXELS_API_KEY.")
+# ----------------------------------------------------------------------------- stock footage (Pixabay / Pexels)
+def http_json(url, params, headers=None, what="stock site"):
     for attempt in range(3):
-        r = requests.get(PEXELS + path, headers={"Authorization": key}, params=params, timeout=60)
+        r = requests.get(url, params=params, headers=headers or {}, timeout=60)
         if r.status_code == 429:
-            log("  Pexels rate limit, waiting 60s")
-            time.sleep(60)
+            log(f"  {what} rate limit, waiting 65s")
+            time.sleep(65)
             continue
-        if r.status_code in (401, 403):
-            sys.exit(f"Pexels rejected the API key ({r.status_code}). Check the PEXELS_API_KEY secret.")
+        if r.status_code in (401, 403) or (r.status_code == 400 and "key" in r.text.lower()):
+            sys.exit(f"{what} rejected the API key ({r.status_code}): {r.text[:120]}. Check the key secret.")
+        if r.status_code == 400:
+            return {}
         r.raise_for_status()
-        time.sleep(0.4)
+        time.sleep(0.8)
         return r.json()
-    raise RuntimeError("Pexels kept rate-limiting.")
+    raise RuntimeError(f"{what} kept rate-limiting.")
 
 
-def find_video(query, used):
-    for orient in ("portrait", None):
-        params = {"query": query, "per_page": 20, "size": "medium"}
-        if orient:
-            params["orientation"] = orient
-        for v in pexels_get("/v1/videos/search", params).get("videos", []):
-            if v["id"] in used or not 4 <= v.get("duration", 0) <= 45:
+class Pixabay:
+    name = "Pixabay"
+
+    def __init__(self):
+        self.key = os.environ.get("PIXABAY_API_KEY", "").strip()
+
+    def enabled(self):
+        return bool(self.key)
+
+    def video(self, query, used):
+        data = http_json("https://pixabay.com/api/videos/",
+                         {"key": self.key, "q": query[:100], "per_page": 30, "safesearch": "true",
+                          "video_type": "film"}, what="Pixabay")
+        portrait, landscape = [], []
+        for h in data.get("hits", []):
+            vid = f"pixabay:{h['id']}"
+            if vid in used or not 4 <= h.get("duration", 0) <= 60:
                 continue
-            files = [f for f in v.get("video_files", [])
-                     if f.get("file_type") == "video/mp4" and f.get("width") and f.get("height") and f.get("link")]
-            good = [f for f in files if min(f["width"], f["height"]) >= 720 and max(f["width"], f["height"]) <= 2600]
-            if good:
-                f = min(good, key=lambda f: abs(min(f["width"], f["height"]) - 1080))
-                return {"id": v["id"], "url": f["link"], "credit": v.get("user", {}).get("name", "")}
-    return None
+            opts = [v for v in (h.get("videos") or {}).values()
+                    if v.get("url") and v.get("width") and v.get("height")]
+            tall = [v for v in opts if v["height"] > v["width"] and min(v["width"], v["height"]) >= 720]
+            wide = [v for v in opts if v["height"] >= 1080 and v["height"] >= v["width"] * 0.5
+                    and (v.get("size") or 0) <= 90e6]
+            if tall:
+                f = min(tall, key=lambda v: abs(v["width"] - 1080))
+                portrait.append({"id": vid, "url": f["url"], "credit": h.get("user", "")})
+            elif wide:  # landscape: take the biggest file we can afford, so the vertical crop stays sharp
+                f = max(wide, key=lambda v: v["height"])
+                landscape.append({"id": vid, "url": f["url"], "credit": h.get("user", "")})
+        found = portrait + landscape
+        return found[0] if found else None
+
+    def photo(self, query, used):
+        data = http_json("https://pixabay.com/api/",
+                         {"key": self.key, "q": query[:100], "image_type": "photo", "orientation": "vertical",
+                          "per_page": 20, "safesearch": "true", "min_height": 1280}, what="Pixabay")
+        for h in data.get("hits", []):
+            vid = f"pixabay:{h['id']}"
+            url = h.get("largeImageURL") or h.get("webformatURL")
+            if vid not in used and url:
+                return {"id": vid, "url": url, "credit": h.get("user", "")}
+        return None
 
 
-def find_photo(query, used):
-    data = pexels_get("/v1/search", {"query": query, "per_page": 15, "orientation": "portrait"})
-    for p in data.get("photos", []):
-        if p["id"] in used:
-            continue
-        src = p.get("src", {})
-        url = src.get("portrait") or src.get("large2x")
-        if url:
-            return {"id": p["id"], "url": url, "credit": p.get("photographer", "")}
-    return None
+class Pexels:
+    """Optional: only used when a PEXELS_API_KEY secret exists (Pexels has paused new keys)."""
+    name = "Pexels"
+
+    def __init__(self):
+        self.key = os.environ.get("PEXELS_API_KEY", "").strip()
+
+    def enabled(self):
+        return bool(self.key)
+
+    def _get(self, path, params):
+        return http_json(PEXELS + path, params, headers={"Authorization": self.key}, what="Pexels")
+
+    def video(self, query, used):
+        for orient in ("portrait", None):
+            params = {"query": query, "per_page": 20, "size": "medium"}
+            if orient:
+                params["orientation"] = orient
+            for v in self._get("/v1/videos/search", params).get("videos", []):
+                vid = f"pexels:{v['id']}"
+                if vid in used or not 4 <= v.get("duration", 0) <= 45:
+                    continue
+                files = [f for f in v.get("video_files", [])
+                         if f.get("file_type") == "video/mp4" and f.get("width") and f.get("height") and f.get("link")]
+                good = [f for f in files if min(f["width"], f["height"]) >= 720 and max(f["width"], f["height"]) <= 2600]
+                if good:
+                    f = min(good, key=lambda f: abs(min(f["width"], f["height"]) - 1080))
+                    return {"id": vid, "url": f["link"], "credit": v.get("user", {}).get("name", "")}
+        return None
+
+    def photo(self, query, used):
+        data = self._get("/v1/search", {"query": query, "per_page": 15, "orientation": "portrait"})
+        for p in data.get("photos", []):
+            vid = f"pexels:{p['id']}"
+            src = p.get("src", {})
+            url = src.get("portrait") or src.get("large2x")
+            if vid not in used and url:
+                return {"id": vid, "url": url, "credit": p.get("photographer", "")}
+        return None
 
 
 def download(url, path):
-    with requests.get(url, stream=True, timeout=180) as r:
+    with requests.get(url, stream=True, timeout=(30, 300)) as r:
         r.raise_for_status()
         with open(path, "wb") as f:
             for chunk in r.iter_content(1 << 20):
@@ -285,34 +340,44 @@ def make_card(text, path):
 
 
 def fetch_footage(script, folder):
+    providers = [p for p in (Pexels(), Pixabay()) if p.enabled()]
+    if not providers:
+        sys.exit("No stock-footage key found. Get a free key at https://pixabay.com/api/docs/ (sign up, the key "
+                 "shows on that page) and add it as a repository secret named PIXABAY_API_KEY.")
+    log("  footage sources:", ", ".join(p.name for p in providers))
     used, media = set(), []
     for i, sc in enumerate(script["scenes"]):
         queries = [sc["search"], sc["fallback_search"]]
-        item, kind = None, None
+        item, kind, source = None, None, None
         for q in queries:
-            item = find_video(q, used)
+            for p in providers:
+                item = p.video(q, used)
+                if item:
+                    kind, source = "video", p.name
+                    log(f"  scene {i + 1}: {source} video for {q!r}")
+                    break
             if item:
-                kind = "video"
-                log(f"  scene {i + 1}: video for {q!r}")
                 break
         if not item:
             for q in queries:
-                item = find_photo(q, used)
+                for p in providers:
+                    item = p.photo(q, used)
+                    if item:
+                        kind, source = "photo", p.name
+                        log(f"  scene {i + 1}: {source} photo for {q!r} (no video found)")
+                        break
                 if item:
-                    kind = "photo"
-                    log(f"  scene {i + 1}: photo for {q!r} (no video found)")
                     break
         if item:
-            ext = "mp4" if kind == "video" else "jpg"
-            path = folder / f"source{i + 1}.{ext}"
+            path = folder / f"source{i + 1}.{'mp4' if kind == 'video' else 'jpg'}"
             download(item["url"], path)
             used.add(item["id"])
-            media.append({"kind": kind, "path": path, "credit": item["credit"]})
+            media.append({"kind": kind, "path": path, "credit": item["credit"], "source": source})
         else:
             log(f"  scene {i + 1}: nothing found for {queries}, using a plain background")
             path = folder / f"source{i + 1}.jpg"
             make_card(sc["narration"], path)
-            media.append({"kind": "photo", "path": path, "credit": ""})
+            media.append({"kind": "photo", "path": path, "credit": "", "source": ""})
     return media
 
 
@@ -628,11 +693,14 @@ def assemble(media, narrations, voice_paths, out_path, work, seed=1):
 
 
 def credit_line(media):
-    names = []
+    by = {}
     for m in media:
-        if m.get("credit") and m["credit"] not in names:
-            names.append(m["credit"])
-    return ("Footage: Pexels (" + ", ".join(names) + ") - pexels.com") if names else ""
+        if m.get("credit"):
+            names = by.setdefault(m.get("source") or "Stock footage", [])
+            if m["credit"] not in names:
+                names.append(m["credit"])
+    parts = [f"{src} ({', '.join(n)}) - {src.lower().replace(' ', '')}.com" for src, n in by.items()]
+    return ("Footage: " + "; ".join(parts)) if parts else ""
 
 
 # ----------------------------------------------------------------------------- commands
@@ -737,8 +805,8 @@ def cmd_selftest():
     ImageDraw.Draw(im).ellipse((200, 400, 600, 800), fill=(90, 60, 40))
     im.save(ph)
     make_card("", cd)
-    media = [{"kind": "video", "path": pv, "credit": "Test A"}, {"kind": "video", "path": lv, "credit": "Test B"},
-             {"kind": "video", "path": pv, "credit": "Test A"}, {"kind": "photo", "path": ph, "credit": "Test C"},
+    media = [{"kind": "video", "path": pv, "credit": "Test A", "source": "Pixabay"}, {"kind": "video", "path": lv, "credit": "Test B", "source": "Pixabay"},
+             {"kind": "video", "path": pv, "credit": "Test A", "source": "Pixabay"}, {"kind": "photo", "path": ph, "credit": "Test C", "source": "Pexels"},
              {"kind": "video", "path": lv, "credit": ""}, {"kind": "photo", "path": cd, "credit": ""}]
     voices = []
     for i in range(6):
