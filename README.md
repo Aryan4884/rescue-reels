@@ -32,7 +32,7 @@ and no on-screen label; the caption says "AI-narrated story" and credits the foo
 ## What was tested, and what was not
 - Tested here: video assembly (1080x1920, H.264/AAC, captions, AI label), topic queue, script validation and
   retry, auto-refill, and the posting sequence using stand-ins for the network.
-- NOT tested live (my workspace cannot reach them): Gemini, Pexels, edge-tts, Instagram's API.
+- NOT tested live (my workspace cannot reach them): Gemini, Pixabay, edge-tts, Instagram's API.
   Expect to fix small things on the first real run; the run log shows exactly where.
 
 ## Known limits
