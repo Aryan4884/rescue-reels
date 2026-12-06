@@ -18,9 +18,10 @@ and no on-screen label; the caption says "AI-narrated story" and credits the foo
    `PIXABAY_API_KEY`. (Pexels has paused new keys; if you already have one, `PEXELS_API_KEY` is used as an extra source.)
 3. Actions tab -> "Daily rescue reel" -> Run workflow. After ~10 minutes, open the run and download the `reel` artifact.
    It then repeats daily at 9:00 India time.
-4. **Auto-posting (optional, do after step 3 works):** you need an Instagram Business/Creator account linked to a
-   Facebook Page, plus a Meta developer app and a long-lived access token. Add secrets `IG_USER_ID` and
-   `IG_ACCESS_TOKEN`, then add a repository **variable** `AUTO_POST` = `true`.
+4. **Auto-posting (optional, do after step 3 works):** needs an Instagram Professional (Business/Creator) account and a
+   Meta developer app using "Instagram API with Instagram Login" (no Facebook Page needed). Generate an access token in
+   the app dashboard (valid 60 days) and add it as secret `IG_ACCESS_TOKEN` (optionally `IG_USER_ID`; default `me`).
+   Then add a repository **variable** `AUTO_POST` = `true`. Renew the token before it expires.
    Until then the reel is produced daily and you can post it yourself.
 
 ## Optional upgrade: AI illustrations (about 6 USD / 500 INR a month)

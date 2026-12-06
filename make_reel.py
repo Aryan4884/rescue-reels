@@ -16,6 +16,7 @@ Environment variables
   TTS_VOICE           optional voice name (see: edge-tts --list-voices); sensible defaults are tried
   TTS_RATE            optional speaking rate, default -6%
   IG_USER_ID, IG_ACCESS_TOKEN, MEDIA_BASE_URL   required for `post`
+  IG_API_HOST         optional, default graph.instagram.com (use graph.facebook.com for Facebook-Login tokens)
   IG_GRAPH_VERSION    optional, e.g. v23.0 (default: unversioned)
 """
 import asyncio
@@ -853,8 +854,9 @@ def cmd_make():
 
 def cmd_post():
     meta = json.loads((OUT / "latest" / "meta.json").read_text())
-    uid, token, base = (os.environ.get(k) for k in ("IG_USER_ID", "IG_ACCESS_TOKEN", "MEDIA_BASE_URL"))
-    if not (uid and token and base):
+    uid, token, base = (os.environ.get(k, "").strip() for k in ("IG_USER_ID", "IG_ACCESS_TOKEN", "MEDIA_BASE_URL"))
+    uid = uid or "me"
+    if not (token and base):
         log("Instagram secrets not set: skipping post (video is available as a build artifact).")
         return
     video_url = f"{base.rstrip('/')}/{meta['media_name']}"
@@ -865,14 +867,16 @@ def cmd_post():
     else:
         sys.exit(f"Video not reachable at {video_url}")
     ver = os.environ.get("IG_GRAPH_VERSION", "")
-    api = f"https://graph.facebook.com/{ver + '/' if ver else ''}{uid}"
+    host = os.environ.get("IG_API_HOST", "").strip() or "graph.instagram.com"  # Instagram-Login tokens
+    root = f"https://{host}/{ver + '/' if ver else ''}"
+    api = f"{root}{uid}"
     r = requests.post(f"{api}/media", data={"media_type": "REELS", "video_url": video_url,
                                             "caption": meta["caption"], "access_token": token}, timeout=120)
     if not r.ok:
         sys.exit(f"Create container failed: {r.text}")
     cid = r.json()["id"]
     for _ in range(40):  # up to ~7 minutes of processing
-        s = requests.get(f"https://graph.facebook.com/{ver + '/' if ver else ''}{cid}",
+        s = requests.get(f"{root}{cid}",
                          params={"fields": "status_code,status", "access_token": token}, timeout=60).json()
         if s.get("status_code") == "FINISHED":
             break
