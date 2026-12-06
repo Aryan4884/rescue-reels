@@ -1,0 +1,42 @@
+{
+  "character": "Biscuit: a small scruffy golden-brown street puppy, about 5 months old, with soft floppy ears, a patch of white fur on the left front paw only, big dark brown eyes, and a faded red cloth collar with no tag",
+  "style": "soft watercolor storybook illustration, warm golden-hour light, gentle muted colours, visible paper texture, consistent art style across the whole series, vertical 9:16 portrait composition, subject in the upper two thirds with empty space at the bottom for captions, absolutely no text, no letters, no logos, no watermark, no signature, anatomically correct dog with exactly four legs and one tail",
+  "scenes": [
+    {
+      "id": 1,
+      "title": "Hook - alone in the rain",
+      "prompt": "A tiny scruffy golden-brown street puppy with floppy ears and one white front paw sits alone on a wet cobblestone alley at dusk, rain falling, shivering, soaked fur, looking straight at the viewer with big sad dark eyes. Faded red collar. Blurred shop lights glowing in warm orange behind, puddles reflecting the light. Close medium shot, eye level.",
+      "must_show": ["a single small puppy", "rain or wet ground", "sad or shivering expression", "red collar", "evening street setting"]
+    },
+    {
+      "id": 2,
+      "title": "Problem - hungry and ignored",
+      "prompt": "The same scruffy golden-brown puppy with one white front paw and faded red collar stands near an overflowing street market bin, thin ribs visible, sniffing at an empty metal food bowl. Blurred legs of busy people walking past without noticing him. Dim late-afternoon light, dusty street, muted colours. Wide shot showing the puppy small in a big indifferent crowd.",
+      "must_show": ["the puppy looking thin or hungry", "empty bowl or bin", "crowd of people walking past", "street market setting"]
+    },
+    {
+      "id": 3,
+      "title": "Turning point - a kind stranger",
+      "prompt": "A kind young woman in a simple cotton kurta crouches down on a village road and gently holds out an open palm with a small piece of bread to the same scruffy golden-brown puppy with one white front paw and red collar. The puppy leans forward cautiously, ears perked, tail starting to wag. Soft sunrise light, warm and hopeful mood. Medium shot at the puppy's eye level.",
+      "must_show": ["a kind person crouching", "hand offering food", "the puppy approaching cautiously", "warm hopeful mood"]
+    },
+    {
+      "id": 4,
+      "title": "Care - the vet visit",
+      "prompt": "Inside a small bright animal clinic, a friendly veterinarian in a white coat gently wraps a warm blanket around the same scruffy golden-brown puppy with one white front paw, listening to his heartbeat with a stethoscope. The puppy looks calm and trusting. Clean wooden table, shelves with medicine jars, soft window light. Medium close shot.",
+      "must_show": ["a veterinarian", "stethoscope or medical care", "blanket", "a calm puppy", "clinic interior"]
+    },
+    {
+      "id": 5,
+      "title": "Happy resolution - playing in the garden",
+      "prompt": "The same golden-brown puppy, now healthy and fluffy with shiny fur, runs joyfully across a sunny green garden toward a happy smiling family, tongue out, ears flying, one white front paw visible, wearing a fresh clean red collar. Marigold flowers and a small house in the background. Golden afternoon sun, bright joyful mood. Wide shot with motion.",
+      "must_show": ["a joyful healthy puppy running", "a smiling family", "garden with flowers", "bright happy mood"]
+    },
+    {
+      "id": 6,
+      "title": "Closing - adopt, don't shop",
+      "prompt": "A cozy living room at sunset: the same golden-brown puppy with one white front paw sleeps curled up on a soft blanket in the lap of a smiling person, a hand gently resting on his back. Warm lamp light, a window with a glowing orange sky, peaceful loving mood. Close medium shot, calm composition.",
+      "must_show": ["the puppy sleeping peacefully", "a person's lap or hand petting him", "cozy home interior", "warm peaceful mood"]
+    }
+  ]
+}

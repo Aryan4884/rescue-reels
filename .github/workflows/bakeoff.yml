@@ -1,0 +1,35 @@
+name: Image bake-off
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bakeoff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          sudo apt-get update && sudo apt-get install -y fonts-dejavu-core
+          pip install -r requirements.txt
+      - name: Generate with every free provider and judge
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.RESCUE_REEL || secrets.Rescue_reel }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          POLLINATIONS_TOKEN: ${{ secrets.POLLINATIONS_TOKEN || secrets.POLLINATION }}
+          JUDGE_MODEL: ${{ vars.JUDGE_MODEL }}
+        run: python bakeoff/run_bakeoff.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bakeoff-results
+          path: output/bakeoff/
+          retention-days: 14
