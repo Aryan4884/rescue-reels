@@ -1017,7 +1017,11 @@ def cmd_post():
     else:
         sys.exit(f"Video not reachable at {video_url}")
     ver = os.environ.get("IG_GRAPH_VERSION", "")
-    host = os.environ.get("IG_API_HOST", "").strip() or "graph.instagram.com"  # Instagram-Login tokens
+    # Instagram-Login tokens (start with "IG") use graph.instagram.com; Unified/Facebook-Login tokens (start with "EAA") graph.facebook.com
+    host = os.environ.get("IG_API_HOST", "").strip() or ("graph.instagram.com" if token.startswith("IG") else "graph.facebook.com")
+    if uid == "me" and host == "graph.facebook.com":
+        sys.exit("With a Unified/Facebook-Login token you must set the IG_USER_ID secret (your Instagram account ID).")
+    log(f"  posting via {host}")
     root = f"https://{host}/{ver + '/' if ver else ''}"
     api = f"{root}{uid}"
     r = requests.post(f"{api}/media", data={"media_type": "REELS", "video_url": video_url,
