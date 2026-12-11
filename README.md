@@ -24,6 +24,11 @@ and no on-screen label; the caption says "AI-narrated story" and credits the foo
    Then add a repository **variable** `AUTO_POST` = `true`. Renew the token before it expires.
    Until then the reel is produced daily and you can post it yourself.
 
+## Free mode: Gemini draws the pictures (no Pixabay needed)
+With only `GEMINI_API_KEY`, the reel needs no other key. Gemini (free text model) writes a detailed brief for each scene
+and draws it as a vector illustration; the puppy is drawn once and re-used so it looks the same in every scene.
+Set variable `IMAGE_SOURCE` = `svg` to force this even when a stock key exists. Quality is "simple storybook", not photo-real.
+
 ## Optional upgrade: AI illustrations (about 6 USD / 500 INR a month)
 Free by default (stock footage). To get an AI picture drawn for each scene instead, turn on billing for the Google
 project behind your Gemini key (Gemini image models are not on the free tier), then add a repository **variable**
