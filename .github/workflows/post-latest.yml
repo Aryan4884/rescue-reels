@@ -1,0 +1,74 @@
+name: Post latest reel to Instagram
+
+# One-click: takes the reel from the most recent successful "Daily rescue reel" run and posts it.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Optional: a specific Daily rescue reel run id (blank = latest successful)"
+        required: false
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install requests pillow numpy edge-tts
+
+      - name: Find the reel run
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_RUN: ${{ inputs.run_id }}
+        run: |
+          if [ -n "$INPUT_RUN" ]; then RID="$INPUT_RUN"; else
+            RID=$(gh run list --workflow daily.yml --status success --limit 1 --json databaseId -q '.[0].databaseId')
+          fi
+          echo "Using run $RID"
+          echo "rid=$RID" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: reel
+          path: output/latest
+          run-id: ${{ steps.find.outputs.rid }}
+          github-token: ${{ github.token }}
+
+      - name: Publish video to the media branch
+        run: |
+          NAME=$(python3 -c "import json;print(json.load(open('output/latest/meta.json'))['media_name'])")
+          mkdir /tmp/media && cp output/latest/reel.mp4 "/tmp/media/$NAME"
+          cd /tmp/media
+          git init -q -b media
+          git config user.name "reel-bot"
+          git config user.email "reel-bot@users.noreply.github.com"
+          git add . && git commit -qm "media"
+          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          git push -f origin media
+
+      - name: Post to Instagram
+        env:
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          IG_API_HOST: ${{ vars.IG_API_HOST }}
+          IG_GRAPH_VERSION: ${{ vars.IG_GRAPH_VERSION }}
+          MEDIA_BASE_URL: https://raw.githubusercontent.com/${{ github.repository }}/media
+        run: python make_reel.py post
+
+      - name: Save topic queue
+        if: always()
+        run: |
+          git config user.name "reel-bot"
+          git config user.email "reel-bot@users.noreply.github.com"
+          git add topics.csv
+          git diff --cached --quiet || (git commit -m "Update topic queue" && git pull --rebase -q && git push)
