@@ -64,6 +64,7 @@ jobs:
         run: |
           mkdir /tmp/media
           cp output/latest/reel.mp4 "/tmp/media/${{ steps.make.outputs.media_name }}"
+          [ -n "${{ steps.make.outputs.cover_name }}" ] && cp output/latest/cover.jpg "/tmp/media/${{ steps.make.outputs.cover_name }}" || true
           cd /tmp/media
           git init -q -b media
           git config user.name "reel-bot"

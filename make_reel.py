@@ -47,8 +47,12 @@ GEMINI = "https://generativelanguage.googleapis.com/v1beta"
 PEXELS = "https://api.pexels.com"
 LABEL = "AI-narrated story"
 GRADE = "eq=contrast=1.05:saturation=1.08,colorbalance=rm=0.03:bm=-0.025"
+FAITHFUL = ("animated look but TRUE TO LIFE and never distorted: realistic proportions and anatomy, recognisable real-world "
+            "faces, bodies, species features, clothing and objects exactly as they exist in reality, no exaggerated big-head "
+            "cartoon style, no warped limbs, melted faces, extra fingers or deformed shapes; the animation comes only from the "
+            "painterly rendering")
 STYLE = ("soft watercolor storybook illustration with visible paper grain, warm golden-hour light, gentle muted colours, "
-         "rounded friendly shapes, same art style and same colour palette in every scene, vertical 9:16 composition, "
+         + FAITHFUL + ", same art style and same colour palette in every scene, vertical 9:16 composition, "
          "main subject in the upper two thirds, calm empty space in the bottom third for captions, "
          "no text, no letters, no logos, no watermark, no signature")
 
@@ -87,13 +91,18 @@ SYSTEM_PROMPT = (
     "action and the animal's pose and expression, (3) any people (shown from behind, in profile or at a distance "
     "with kind soft faces) and their clothing, (4) 3-4 specific props that tell the story (bowl, blanket, "
     "stethoscope, marigolds, rain puddles), (5) the background and the light, (6) the colour mood and a clear "
-    "camera angle. The scene must look clearly different from the previous one (new place, new framing) while "
+    "camera angle. Ask for an animated but TRUE-TO-LIFE look: real proportions and anatomy, recognisable people, "
+    "animals and objects exactly as in reality, never distorted or cartoonishly exaggerated. The scene must look clearly different from the previous one (new place, new framing) while "
     "the story continues. Whenever the animal appears, describe it with exactly these words: {CHARACTER}. "
     "Keep the bottom third of the picture calm for captions. No text, logos, injury, cruelty or blood.\n"
     "caption: an Instagram caption (max 45 words) that includes the phrase 'AI-narrated story' and a call to "
     "adopt, foster, volunteer or support a registered local rescue; never ask for donations to any person or "
     "account.\n"
     "hashtags: array of 4 relevant hashtags.\n"
+    "cover_title: 3-6 words in CAPITAL-friendly plain English for the reel's thumbnail: a curiosity or emotion hook "
+    "taken from this exact story (e.g. 'HE WAITED THREE DAYS FOR ONE KIND HAND'), no clickbait lies, no names of "
+    "private people.\n"
+    "cover_scene: the number 1-6 of the scene whose picture is the most emotional and eye-catching.\n"
     "Rules: no medical diagnoses or treatment advice (say to ask a vet or local rescue); never invent facts beyond the "
     "supplied report; no guarantees; keep claims general and accurate. If the topic is practical advice, teach it through "
     "the story."
@@ -236,7 +245,14 @@ def clean_script(s):
         raise ValueError("missing caption")
     tags = s.get("hashtags") or []
     tags = tags if isinstance(tags, list) else str(tags).split()
-    result = {"scenes": out, "caption": caption,
+    ct = " ".join(str(s.get("cover_title", "")).split()).strip(" .!\"'")
+    if not 2 <= len(ct.split()) <= 9:
+        ct = " ".join(out[0]["narration"].split()[:6])
+    try:
+        cs = min(max(int(s.get("cover_scene", 3)), 1), N_SCENES)
+    except (TypeError, ValueError):
+        cs = 3
+    result = {"scenes": out, "caption": caption, "cover_title": ct, "cover_scene": cs,
               "hashtags": [t if t.startswith("#") else "#" + t.lstrip("#") for t in map(str, tags)][:5]}
     blob = json.dumps(result).lower()
     for pat in BANNED:
@@ -550,7 +566,8 @@ class SvgArt:
             "scruffy strokes.\n"
             "- Watercolor look: flat fills with gentle linearGradients using the CHARACTER's own colours plus a darker "
             "shade of each for shadows, thin darker outlines (stroke-width 3, rounded joins), no pure black.\n"
-            "- Anatomically correct for this kind of animal (right number of legs, ears, eyes, tail).\n"
+            "- Anatomically correct and true to life for this kind of animal: realistic body proportions, right number of legs, "
+            "ears, eyes and tail; animated painterly look but never a distorted or exaggerated cartoon.\n"
             "- No text, no <image>, no external references, no <script>. Use unique gradient ids starting with 'bg'.\n"
             "Return ONLY the <g id=\"biscuit\">...</g> markup, nothing else.")
         for attempt in range(3):
@@ -596,6 +613,8 @@ class SvgArt:
             "only if the brief has no animal.\n"
             "PEOPLE: simple rounded figures made of ellipses and paths, soft faces with tiny dot eyes and a smile, or "
             "seen from behind; warm natural skin tones; clothing in muted colours.\n"
+            "FAITHFUL: animated storybook rendering but TRUE TO LIFE - real proportions and anatomy, recognisable people, animals "
+            "and objects exactly as they are in reality, never distorted, melted or cartoonishly exaggerated.\n"
             "STYLE: soft watercolor storybook, warm light, gentle muted palette, soft gradients, a few translucent "
             "overlapping shapes for atmosphere (rain streaks, light rays, flowers, leaves), subtle texture with "
             "feTurbulence-free simple shapes only. No black fills; use deep browns or navy instead.\n"
@@ -990,7 +1009,7 @@ def assemble(media, narrations, voice_paths, out_path, work, seed=1):
     for j in range(1, n):
         parts.append(f"{cur}[{j}:v]xfade=transition=fade:duration={ov}:offset={bounds[j]:.3f}[x{j}]")
         cur = f"[x{j}]"
-    parts.append(f"{cur}fade=t=in:st=0:d=0.3,fade=t=out:st={total - 0.6:.3f}:d=0.6,format=yuv420p[v]")
+    parts.append(f"{cur}fade=t=out:st={total - 0.6:.3f}:d=0.6,format=yuv420p[v]")
     silent = work / "silent.mp4"
     cmd += ["-filter_complex", ";".join(parts), "-map", "[v]", "-t", f"{total:.3f}",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", str(silent)]
@@ -1034,6 +1053,59 @@ def credit_line(media):
 
 
 # ----------------------------------------------------------------------------- commands
+def make_cover(script, media, folder):
+    """Thumbnail 1080x1920: the most striking scene, richer colour, dark scrim, big hook title, small badges.
+    All text sits in the centre 3:4 band so it also looks right in Instagram's profile grid crop."""
+    from PIL import ImageEnhance, ImageFilter
+    idx = min(max(int(script.get("cover_scene", 3)), 1), len(media)) - 1
+    m = media[idx]
+    src = m["path"]
+    if m["kind"] == "video":
+        frame = folder / "cover_frame.jpg"
+        run(["ffmpeg", "-y", "-loglevel", "error", "-ss", "1.0", "-i", str(src), "-frames:v", "1", str(frame)])
+        src = frame
+    tmp = folder / "cover_base.jpg"
+    cover_resize(src, tmp)
+    img = Image.open(tmp).convert("RGB").resize((W, H))
+    img = ImageEnhance.Color(img).enhance(1.18)
+    img = ImageEnhance.Contrast(img).enhance(1.08)
+    # vignette + bottom scrim for readable text
+    arr = np.asarray(img).astype(np.float32)
+    yy, xx = np.mgrid[0:H, 0:W]
+    vig = 1.0 - 0.35 * (((xx - W / 2) / (W / 2)) ** 2 + ((yy - H / 2) / (H / 2)) ** 2) / 2
+    scrim = 1.0 - 0.62 * np.clip((yy - H * 0.38) / (H * 0.42), 0, 1) ** 1.2
+    arr = np.clip(arr * vig[..., None] * scrim[..., None], 0, 255).astype(np.uint8)
+    img = Image.fromarray(arr).convert("RGBA")
+    d = ImageDraw.Draw(img)
+    title = re.sub(r"[^\w\s'?!,.-]", "", script.get("cover_title") or "WATCH THIS RESCUE").upper()
+    size = 124
+    while size > 70:
+        font = load_font(size)
+        lines = wrap(title, font, d, W - 170)
+        if len(lines) <= 4:
+            break
+        size -= 8
+    lh = int(size * 1.16)
+    y0 = 1230 - (len(lines) * lh) // 2
+    for i, ln in enumerate(lines):
+        x = (W - d.textlength(ln, font=font)) / 2
+        y = y0 + i * lh
+        d.text((x + 5, y + 8), ln, font=font, fill=(0, 0, 0, 170), stroke_width=12, stroke_fill=(0, 0, 0, 170))
+        col = (255, 214, 64, 255) if i % 2 == 1 or len(lines) == 1 else (255, 255, 255, 255)
+        d.text((x, y), ln, font=font, fill=col, stroke_width=10, stroke_fill=(25, 15, 10, 255))
+    def pill(text, cy, fill, ink, fsize=44):
+        f = load_font(fsize)
+        tw = d.textlength(text, font=f)
+        x0, x1 = (W - tw) / 2 - 36, (W + tw) / 2 + 36
+        d.rounded_rectangle((x0, cy - fsize * 0.95, x1, cy + fsize * 0.95), radius=int(fsize), fill=fill)
+        d.text(((W - tw) / 2, cy - fsize * 0.62), text, font=f, fill=ink)
+    pill("RESCUE STORY", 330, (214, 40, 57, 255), (255, 255, 255, 255))
+    pill("WATCH TILL THE END", 1560, (255, 214, 64, 255), (30, 20, 10, 255), 40)
+    out = folder / "cover.jpg"
+    img.convert("RGB").save(out, quality=92)
+    return out
+
+
 def set_output(**kv):
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a") as f:
@@ -1086,14 +1158,22 @@ def cmd_make():
     (folder / "script.json").write_text(json.dumps(script, indent=2, ensure_ascii=False))
     latest = OUT / "latest"
     latest.mkdir(parents=True, exist_ok=True)
-    media_name = f"reel-{row['id']}-{int(time.time())}.mp4"
+    stamp = int(time.time())
+    media_name = f"reel-{row['id']}-{stamp}.mp4"
+    cover_name = ""
+    try:
+        (latest / "cover.jpg").write_bytes(make_cover(script, media, folder).read_bytes())
+        cover_name = f"cover-{row['id']}-{stamp}.jpg"
+        log("  thumbnail made:", script.get("cover_title"))
+    except Exception as e:
+        log(f"  thumbnail failed ({str(e)[:140]}); Instagram will use a frame from the video")
     (latest / "reel.mp4").write_bytes(video.read_bytes())
     (latest / "script.json").write_text(json.dumps(script, indent=2, ensure_ascii=False))
     (latest / "meta.json").write_text(json.dumps({"id": row["id"], "caption": caption, "media_name": media_name,
-                                                 "topic": row["topic"], "source": row.get("source", "")}))
+                                                 "cover_name": cover_name, "topic": row["topic"], "source": row.get("source", "")}))
     row["status"], row["video"], row["date"] = "made", str(video.relative_to(ROOT)), today
     write_topics(rows)
-    set_output(media_name=media_name, skip="false")
+    set_output(media_name=media_name, cover_name=cover_name, skip="false")
     log(f"Done: {video}  ({total:.1f}s)")
 
 
@@ -1119,8 +1199,19 @@ def cmd_post():
     log(f"  posting via {host}")
     root = f"https://{host}/{ver + '/' if ver else ''}"
     api = f"{root}{uid}"
-    r = requests.post(f"{api}/media", data={"media_type": "REELS", "video_url": video_url,
-                                            "caption": meta["caption"], "access_token": token}, timeout=120)
+    data = {"media_type": "REELS", "video_url": video_url, "caption": meta["caption"], "access_token": token}
+    if meta.get("cover_name"):
+        cover_url = f"{base.rstrip('/')}/{meta['cover_name']}"
+        for _ in range(12):
+            if requests.head(cover_url, timeout=30, allow_redirects=True).status_code == 200:
+                data["cover_url"] = cover_url
+                break
+            time.sleep(5)
+        else:
+            log("  cover image not reachable; using a frame from the video")
+    if "cover_url" not in data:
+        data["thumb_offset"] = 2000   # a frame 2 s in (never the first frame)
+    r = requests.post(f"{api}/media", data=data, timeout=120)
     if not r.ok:
         sys.exit(f"Create container failed: {r.text}")
     cid = r.json()["id"]

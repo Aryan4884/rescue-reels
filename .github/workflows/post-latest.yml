@@ -48,6 +48,8 @@ jobs:
         run: |
           NAME=$(python3 -c "import json;print(json.load(open('output/latest/meta.json'))['media_name'])")
           mkdir /tmp/media && cp output/latest/reel.mp4 "/tmp/media/$NAME"
+          COVER=$(python3 -c "import json;print(json.load(open('output/latest/meta.json')).get('cover_name',''))")
+          if [ -n "$COVER" ] && [ -f output/latest/cover.jpg ]; then cp output/latest/cover.jpg "/tmp/media/$COVER"; fi
           cd /tmp/media
           git init -q -b media
           git config user.name "reel-bot"
