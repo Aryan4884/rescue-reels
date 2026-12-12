@@ -66,3 +66,16 @@ project behind your Gemini key (Gemini image models are not on the free tier), t
 Every caption says "AI-narrated story" (turn on Instagram's own AI label too if it offers one); scripts that mention donations, payment apps or guarantees
 are rejected and regenerated. No human reviews each reel, so for the
 first week leave `AUTO_POST` off and check the downloaded reels before trusting it.
+
+
+## Daily automation (what runs by itself)
+- 09:00 India time every day (and a 15:00 safety retry that does nothing if today's reel is already posted).
+- **A new story every day, never repeated:** it reads fresh animal-rescue news (Google News feeds), skips sad/violent or
+  already-used reports, researches the facts, and retells them with a different animal each time. Every story, its source
+  link and its look-alike words are logged in `topics.csv` and checked before the next one is chosen. If the news feed is
+  unreachable it invents a new realistic story instead.
+- Pictures: free Gemini drawings by default; if you add `CF_ACCOUNT_ID`+`CF_API_TOKEN` and/or `HF_TOKEN` (free), those
+  image models are used first. Stock footage is used only if you add a Pixabay key.
+- Posts to Instagram automatically when `IG_ACCESS_TOKEN` is set. Set variable `AUTO_POST` = `false` to pause posting.
+- **Status email** after every run: add secrets `MAIL_USERNAME` (your Gmail address), `MAIL_PASSWORD` (a Gmail *app
+  password*) and `MAIL_TO` (where to send it).

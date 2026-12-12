@@ -1,11 +1,11 @@
-id,topic,character_description,status,video,posted_id
-1,Biscuit is found hungry and shy and meets a kind feeder,"Biscuit: a small scruffy golden-brown street puppy with floppy ears, one white front paw and a red collar",posted,output/1/reel.mp4,18123406922127721
-2,Biscuit's first vet visit: why check-ups matter (always ask your vet),"Biscuit: a small scruffy golden-brown street puppy with floppy ears, one white front paw and a red collar",posted,output/2/reel.mp4,17919832323520842
-3,Why fostering helps: Biscuit spends a week in a foster home,"Biscuit: a small scruffy golden-brown street puppy with floppy ears, one white front paw and a red collar",idea,,
-4,What to do if you find a stray puppy: stay calm and contact a local rescue or vet,"Biscuit: a small scruffy golden-brown street puppy with floppy ears, one white front paw and a red collar",idea,,
-5,Biscuit learns to trust: patience with shy rescue animals,"Biscuit: a small scruffy golden-brown street puppy with floppy ears, one white front paw and a red collar",idea,,
-6,Adoption day: Biscuit meets his forever family,"Biscuit: a small scruffy golden-brown street puppy with floppy ears, one white front paw and a red collar",idea,,
-7,Why sterilization programs help street animals (ask your local rescue),"Biscuit: a small scruffy golden-brown street puppy with floppy ears, one white front paw and a red collar",idea,,
-8,"Ways to help without adopting: volunteer, share, donate supplies to a registered shelter","Biscuit: a small scruffy golden-brown street puppy with floppy ears, one white front paw and a red collar",idea,,
-9,Myth: rescue animals are damaged - Biscuit's story,"Biscuit: a small scruffy golden-brown street puppy with floppy ears, one white front paw and a red collar",idea,,
-10,Small kindnesses for street animals: leave water out in summer and shelter on cold nights,"Biscuit: a small scruffy golden-brown street puppy with floppy ears, one white front paw and a red collar",idea,,
+id,topic,character_description,status,video,posted_id,date,source,source_url,seed
+1,Biscuit is found hungry and shy and meets a kind feeder,"Biscuit: a small scruffy golden-brown street puppy with floppy ears, one white front paw and a red collar",posted,output/1/reel.mp4,18123406922127721,,,,
+2,Biscuit's first vet visit: why check-ups matter (always ask your vet),"Biscuit: a small scruffy golden-brown street puppy with floppy ears, one white front paw and a red collar",posted,output/2/reel.mp4,17919832323520842,,,,
+3,Why fostering helps: Biscuit spends a week in a foster home,"Biscuit: a small scruffy golden-brown street puppy with floppy ears, one white front paw and a red collar",retired,,,,,,
+4,What to do if you find a stray puppy: stay calm and contact a local rescue or vet,"Biscuit: a small scruffy golden-brown street puppy with floppy ears, one white front paw and a red collar",retired,,,,,,
+5,Biscuit learns to trust: patience with shy rescue animals,"Biscuit: a small scruffy golden-brown street puppy with floppy ears, one white front paw and a red collar",retired,,,,,,
+6,Adoption day: Biscuit meets his forever family,"Biscuit: a small scruffy golden-brown street puppy with floppy ears, one white front paw and a red collar",retired,,,,,,
+7,Why sterilization programs help street animals (ask your local rescue),"Biscuit: a small scruffy golden-brown street puppy with floppy ears, one white front paw and a red collar",retired,,,,,,
+8,"Ways to help without adopting: volunteer, share, donate supplies to a registered shelter","Biscuit: a small scruffy golden-brown street puppy with floppy ears, one white front paw and a red collar",retired,,,,,,
+9,Myth: rescue animals are damaged - Biscuit's story,"Biscuit: a small scruffy golden-brown street puppy with floppy ears, one white front paw and a red collar",retired,,,,,,
+10,Small kindnesses for street animals: leave water out in summer and shelter on cold nights,"Biscuit: a small scruffy golden-brown street puppy with floppy ears, one white front paw and a red collar",retired,,,,,,

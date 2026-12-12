@@ -22,6 +22,7 @@ Environment variables
 import asyncio
 import base64
 import csv
+import io
 import json
 import os
 import re
@@ -41,7 +42,7 @@ OUT = ROOT / "output"
 W, H, FPS = 1080, 1920, 30
 N_SCENES = 6
 SR = 44100
-FIELDS = ["id", "topic", "character_description", "status", "video", "posted_id"]
+FIELDS = ["id", "topic", "character_description", "status", "video", "posted_id", "date", "source", "source_url", "seed"]
 GEMINI = "https://generativelanguage.googleapis.com/v1beta"
 PEXELS = "https://api.pexels.com"
 LABEL = "AI-narrated story"
@@ -53,9 +54,17 @@ STYLE = ("soft watercolor storybook illustration with visible paper grain, warm 
 
 SYSTEM_PROMPT = (
     "You write 28-40 second Instagram Reel stories for a channel that promotes animal rescue, adoption, fostering "
-    "and responsible pet care. The story is fictional or educational and is never presented as a real event. Write "
-    "like a warm bedtime storyteller speaking to one listener: short simple sentences, natural spoken English, "
-    "gentle emotion.\n"
+    "and responsible pet care. When a REAL NEWS REPORT is supplied you retell it faithfully, respectfully and in "
+    "general terms (no private individuals' names, no exact addresses) and add nothing dramatic that the report "
+    "does not say; you may invent only feelings and tiny sensory details. Without a report the story is fictional "
+    "and never presented as a real event. Write like a warm, honest storyteller speaking to one listener: short "
+    "simple sentences, natural spoken English, deep but quiet emotion.\n"
+    "CRAFT: open scene 1 on a concrete, curious moment (a sound, a sight, a small detail) and never with 'Once upon "
+    "a time'. Show feeling through actions (trembling, a first careful tail wag, a held breath) not through adjectives "
+    "like 'sad' or 'happy'. The turning point is one small, specific act of kindness. The ending lands one quiet, "
+    "unforgettable image, then a soft invitation to adopt, foster, volunteer or support a registered local rescue. "
+    "Every line must move the story forward; avoid cliches ('journey', 'furry friend', 'heart of gold'), preaching "
+    "and shouting.\n"
     "The pictures will be either REAL STOCK VIDEO CLIPS found by keyword search or illustrations drawn from a description, so write only moments that ordinary stock "
     "footage could also show (a stray puppy on a street, someone setting down a food bowl, a vet examining a dog, a family "
     "hugging a dog, a dog sleeping on a sofa, hands signing adoption papers, a dog walking in a park). Never mention "
@@ -85,8 +94,8 @@ SYSTEM_PROMPT = (
     "adopt, foster, volunteer or support a registered local rescue; never ask for donations to any person or "
     "account.\n"
     "hashtags: array of 4 relevant hashtags.\n"
-    "Rules: no medical diagnoses or treatment advice (say to ask a vet or local rescue); never claim the story really "
-    "happened; no guarantees; keep claims general and accurate. If the topic is practical advice, teach it through "
+    "Rules: no medical diagnoses or treatment advice (say to ask a vet or local rescue); never invent facts beyond the "
+    "supplied report; no guarantees; keep claims general and accurate. If the topic is practical advice, teach it through "
     "the story."
 )
 
@@ -138,7 +147,7 @@ def pick_model():
     return ordered[:6]
 
 
-def gemini_text(prompt, models, json_mode=True, timeout=200, temperature=None):
+def gemini_text(prompt, models, json_mode=True, timeout=200, temperature=None, tools=None, fast=False):
     """Call the first Gemini model that answers. Survives slow responses (read timeouts), 429/5xx and
     model-specific errors by retrying and then moving on to the next model."""
     if isinstance(models, str):
@@ -146,7 +155,13 @@ def gemini_text(prompt, models, json_mode=True, timeout=200, temperature=None):
     cfg = {"responseMimeType": "application/json"} if json_mode else {}
     if temperature is not None:
         cfg["temperature"] = temperature
+    if tools:
+        cfg.pop("responseMimeType", None)
+    if fast:
+        cfg["thinkingConfig"] = {"thinkingBudget": 0}
     body = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": cfg}
+    if tools:
+        body["tools"] = tools
     last = "no model tried"
     for model in models:
         timeouts = 0
@@ -169,12 +184,15 @@ def gemini_text(prompt, models, json_mode=True, timeout=200, temperature=None):
                 last = f"{model}: {r.status_code}"
                 time.sleep(15 * (attempt + 1))
                 continue
+            if r.status_code == 400 and "thinking" in r.text.lower() and "thinkingConfig" in cfg:
+                cfg.pop("thinkingConfig")      # this model cannot switch thinking off; retry normally
+                continue
             if r.status_code in (400, 403, 404):
                 last = f"{model}: {r.status_code} {r.text[:200]}"
                 break
             r.raise_for_status()
             try:
-                text = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+                text = "".join(p.get("text", "") for p in r.json()["candidates"][0]["content"]["parts"]).strip()
             except (KeyError, IndexError):
                 last = f"{model}: empty answer ({r.text[:120]})"
                 continue
@@ -184,8 +202,8 @@ def gemini_text(prompt, models, json_mode=True, timeout=200, temperature=None):
     raise RuntimeError("All Gemini models failed. Last error: " + last)
 
 
-def gemini_json(prompt, models):
-    text = gemini_text(prompt, models, json_mode=True)
+def gemini_json(prompt, models=None):
+    text = gemini_text(prompt, models or pick_model(), json_mode=True)
     text = re.sub(r"^```(?:json)?|```$", "", text.strip()).strip()
     return json.loads(text)
 
@@ -229,10 +247,13 @@ def clean_script(s):
     return result
 
 
-def write_script(topic, character, model):
+def write_script(topic, character, model, seed="", source=""):
     prompt = (SYSTEM_PROMPT.replace("{CHARACTER}", character) +
               f"\n\nTopic: {topic}\n\nThe animal character: {character}\nIn the narration use only its name and "
               "kind of animal, never its looks; its looks appear only in each scene's visual.")
+    if seed:
+        prompt += (f"\n\nREAL NEWS REPORT (source: {source or 'unknown'}) - the facts to retell, in the order they happened: "
+                   f"{seed}\nStay true to these facts; the animal's name and looks above are the channel's illustration of it.")
     last = None
     for attempt in range(4):
         try:
@@ -452,12 +473,49 @@ class AiImages:
         return False
 
 
+class FreeImages:
+    """Optional free image APIs (Cloudflare Workers AI / Hugging Face FLUX) - active only if their keys exist."""
+
+    def __init__(self):
+        self.fns, self.misses = [], 0
+        if os.environ.get("IMAGE_SOURCE", "").strip().lower() == "svg":
+            return
+        try:
+            sys.path.insert(0, str(ROOT))
+            from bakeoff import run_bakeoff as bo
+            order = (os.environ.get("FREE_IMAGE_ORDER", "").strip() or "cf-flux-schnell,hf-flux-schnell").split(",")
+            for name in order:
+                fn = bo.PROVIDERS[name.strip()]()
+                if fn:
+                    self.fns.append((name.strip(), fn))
+        except Exception as e:
+            log(f"  free image providers unavailable: {str(e)[:120]}")
+
+    @property
+    def on(self):
+        return bool(self.fns) and self.misses < 3
+
+    def generate(self, visual, character, path):
+        prompt = f"{visual.strip()} Main animal: {character}. Style: {STYLE}."
+        for name, fn in self.fns:
+            for attempt in range(2):
+                try:
+                    Image.open(io.BytesIO(fn(prompt))).convert("RGB").save(path)
+                    self.misses = 0
+                    return True
+                except Exception as e:
+                    log(f"  {name} failed: {str(e)[:140]}")
+                    time.sleep(4)
+        self.misses += 1
+        return False
+
+
 class SvgArt:
     """Free illustration mode: Gemini's free text model DRAWS each scene as an SVG picture. The puppy is drawn once
     and re-used in every scene, so it always looks the same. Rendered to PNG with rsvg-convert."""
 
     def __init__(self, models):
-        self.models, self.puppy, self.failed = models, None, 0
+        self.models, self.puppy = models, None
 
     @staticmethod
     def _extract(text):
@@ -481,23 +539,23 @@ class SvgArt:
 
     def make_puppy(self, character, folder):
         prompt = (
-            "You are an illustrator drawing a children's storybook character as SVG.\n"
+            "You are an illustrator drawing a children's storybook animal character as SVG.\n"
             f"CHARACTER: {character}\n"
-            "Draw ONLY this one puppy as a single SVG group: <g id=\"biscuit\"> ... </g>. Rules:\n"
-            "- Coordinate box 0..500 wide and 0..500 tall, puppy sitting in a friendly three-quarter pose facing right, "
-            "feet resting at y=470, centred horizontally.\n"
-            "- Build it from layered, smooth paths and ellipses: soft body, round head, two floppy ears, a muzzle with a "
-            "dark nose, two big dark glossy eyes with small white highlights, a small pink tongue peeking out, a curled "
-            "tail, four paws with ONLY the front-left paw white (the other paws match the fur), the faded red collar. "
-            "Add fur tufts and a lighter belly patch with a few darker scruffy strokes.\n"
-            "- Watercolor look: flat fills with gentle linearGradients in warm golden browns (#c98a3d, #e0a95a, #8a5a2b "
-            "for shading), thin darker-brown outlines (stroke-width 3, rounded joins), no black.\n"
-            "- Anatomically correct: 2 ears, 2 eyes, 4 legs (two hidden behind is fine), 1 tail.\n"
+            "Draw ONLY this one animal as a single SVG group: <g id=\"biscuit\"> ... </g> (keep that id). Rules:\n"
+            "- Coordinate box 0..500 wide and 0..500 tall, the animal in a natural, friendly three-quarter pose facing "
+            "right (sitting, standing or perched, as suits its kind), feet or base resting at y=470, centred horizontally.\n"
+            "- Build it from layered, smooth paths and ellipses: body, round head, ears, muzzle or beak with nose, two big "
+            "dark glossy eyes with small white highlights, tail, paws or hooves or feet, and every marking, accessory and "
+            "colour named in the CHARACTER text. Add soft fur or feather tufts and a lighter belly patch with a few darker "
+            "scruffy strokes.\n"
+            "- Watercolor look: flat fills with gentle linearGradients using the CHARACTER's own colours plus a darker "
+            "shade of each for shadows, thin darker outlines (stroke-width 3, rounded joins), no pure black.\n"
+            "- Anatomically correct for this kind of animal (right number of legs, ears, eyes, tail).\n"
             "- No text, no <image>, no external references, no <script>. Use unique gradient ids starting with 'bg'.\n"
             "Return ONLY the <g id=\"biscuit\">...</g> markup, nothing else.")
         for attempt in range(3):
             try:
-                g = self._extract(gemini_text(prompt, self.models, json_mode=False, temperature=0.6))
+                g = self._extract(gemini_text(prompt, self.models, json_mode=False, temperature=0.6, fast=True))
                 if '<g' not in g or 'id="biscuit"' not in g.replace("'", '"'):
                     raise ValueError("no biscuit group")
                 self._render(self._wrap(f'<rect width="{W}" height="{H}" fill="#f6e7c8"/>'
@@ -509,8 +567,17 @@ class SvgArt:
                 log(f"  puppy drawing attempt {attempt + 1} failed: {str(e)[:160]}")
         return False
 
+    def batch(self, script, folder, idxs, workers=3):
+        """Draw all scenes at the same time (3 at once) so a whole reel takes minutes, not half an hour."""
+        from concurrent.futures import ThreadPoolExecutor
+        def one(i):
+            path = folder / f"source{i + 1}.png"
+            return i, self.generate(script["scenes"][i]["visual"], script["scenes"][i]["narration"], path)
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            return {i for i, ok in ex.map(one, idxs) if ok}
+
     def generate(self, visual, narration, path):
-        if self.puppy is None or self.failed >= 3:
+        if self.puppy is None:
             return False
         prompt = (
             "You are an illustrator making ONE vertical scene of a children's watercolor storybook as a single SVG.\n"
@@ -522,11 +589,11 @@ class SvgArt:
             "windows, hills), mid-ground props that tell the story, ground or floor, foreground details. Put the main "
             "action in the upper two thirds (y between 250 and 1300). Keep y > 1330 calm (soft ground, floor or "
             "grass) because captions are placed there.\n"
-            "THE PUPPY: do NOT draw the puppy. It already exists. Place it with exactly one element like "
+            "THE ANIMAL: do NOT draw the main animal. It already exists. Place it with exactly one element like "
             "<use xlink:href=\"#biscuit\" transform=\"translate(X Y) scale(S)\"/> where the puppy box is 500x500 "
             "units (so S=1 is 500px wide, S=0.7 is 350px). Use S between 0.6 and 1.4. To mirror it use "
-            "transform=\"translate(X+500*S Y) scale(-S S)\". Put its feet on the ground of your scene. Skip the puppy "
-            "only if the brief has no puppy.\n"
+            "transform=\"translate(X+500*S Y) scale(-S S)\". Put its feet on the ground of your scene. Skip it "
+            "only if the brief has no animal.\n"
             "PEOPLE: simple rounded figures made of ellipses and paths, soft faces with tiny dot eyes and a smile, or "
             "seen from behind; warm natural skin tones; clothing in muted colours.\n"
             "STYLE: soft watercolor storybook, warm light, gentle muted palette, soft gradients, a few translucent "
@@ -536,7 +603,7 @@ class SvgArt:
             "no external links, every tag closed. Return ONLY the complete <svg>...</svg>.")
         for attempt in range(3):
             try:
-                svg = self._extract(gemini_text(prompt, self.models, json_mode=False, temperature=0.7))
+                svg = self._extract(gemini_text(prompt, self.models, json_mode=False, temperature=0.7, fast=True))
                 if not svg.startswith("<svg"):
                     raise ValueError("no <svg> in answer")
                 body = re.sub(r"^<svg\b[^>]*>", "", svg, count=1)   # drop Gemini's own root tag
@@ -546,11 +613,9 @@ class SvgArt:
                 if "<text" in svg or "<image" in svg or "<script" in svg:
                     raise ValueError("forbidden element")
                 self._render(svg, path)
-                self.failed = 0
                 return True
             except Exception as e:
                 log(f"  drawing attempt {attempt + 1} failed: {str(e)[:160]}")
-        self.failed += 1
         return False
 
 
@@ -572,37 +637,46 @@ def make_card(text, path):
 
 
 def fetch_footage(script, folder, character=""):
+    """Pictures for each scene. Order per scene: paid Gemini image (only if IMAGE_SOURCE=ai, or tried once when there
+    is no stock key) -> free image APIs (Cloudflare/Hugging Face, if keys exist) -> Gemini-drawn illustration (free)
+    -> stock footage (if a key exists) -> plain card."""
     providers = [p for p in (Pexels(), Pixabay()) if p.enabled()]
-    mode = os.environ.get("IMAGE_SOURCE", "").strip().lower()      # "", "ai" (paid Gemini images), "svg" (free drawings)
+    mode = os.environ.get("IMAGE_SOURCE", "").strip().lower()      # "", "ai" (paid Gemini images), "svg" (force drawings)
     ai = AiImages()
-    if not providers and not ai.on and mode != "svg":
-        ai.on = True        # no stock key: try Gemini images once; if the key has no image quota it switches itself off
+    if mode == "svg":
+        ai.on = False
+    elif not providers and not ai.on:
+        ai.on = True        # try Gemini images once; without image quota it switches itself off
+    free = FreeImages()
     use_svg = mode == "svg" or not providers
     svg = None
     if use_svg:
         svg = SvgArt(pick_model())
         if not svg.make_puppy(character or "a small golden-brown puppy", folder):
             svg = None
-    log("  footage sources:", ", ".join(p.name for p in providers) or "none",
-        "| AI images:", "on" if ai.on else "off", "| Gemini drawings:", "on" if svg else "off")
-    if mode == "svg":
-        ai.on = False
-    used, media = set(), []
-    for i, sc in enumerate(script["scenes"]):
-        if ai.on:
-            ipath = folder / f"source{i + 1}.png"
-            if ai.generate(sc["visual"], ipath):
-                log(f"  scene {i + 1}: AI image")
-                media.append({"kind": "photo", "path": ipath, "credit": "", "source": "AI image"})
-                continue
-            log(f"  scene {i + 1}: AI image not available")
-        if svg and (mode == "svg" or not providers):
-            spath = folder / f"source{i + 1}.png"
-            if svg.generate(sc["visual"], sc["narration"], spath):
+    log("  footage sources:", ", ".join(p.name for p in providers) or "none", "| Gemini images:", "on" if ai.on else "off",
+        "| free image APIs:", ", ".join(n for n, _ in free.fns) or "off", "| Gemini drawings:", "on" if svg else "off")
+    n = len(script["scenes"])
+    media = [None] * n
+    for i, sc in enumerate(script["scenes"]):                  # pass 1: image APIs (fast)
+        ipath = folder / f"source{i + 1}.png"
+        if ai.on and ai.generate(sc["visual"], ipath):
+            log(f"  scene {i + 1}: Gemini image")
+            media[i] = {"kind": "photo", "path": ipath, "credit": "", "source": "AI image"}
+        elif mode != "svg" and free.on and free.generate(sc["visual"], character, ipath):
+            log(f"  scene {i + 1}: free AI image")
+            media[i] = {"kind": "photo", "path": ipath, "credit": "", "source": "AI image"}
+    if svg:                                                     # pass 2: drawings for what is still missing, in parallel
+        todo = [i for i in range(n) if media[i] is None]
+        if todo:
+            log(f"  drawing {len(todo)} scene(s) with Gemini (3 at a time)...")
+            for i in svg.batch(script, folder, todo):
                 log(f"  scene {i + 1}: Gemini-drawn illustration")
-                media.append({"kind": "photo", "path": spath, "credit": "", "source": "AI image"})
-                continue
-            log(f"  scene {i + 1}: drawing failed")
+                media[i] = {"kind": "photo", "path": folder / f"source{i + 1}.png", "credit": "", "source": "AI image"}
+    used = set()
+    for i, sc in enumerate(script["scenes"]):                  # pass 3: stock footage / plain card
+        if media[i] is not None:
+            continue
         queries = [sc["search"], sc["fallback_search"]]
         item, kind, source = None, None, None
         for q in queries:
@@ -628,12 +702,12 @@ def fetch_footage(script, folder, character=""):
             path = folder / f"source{i + 1}.{'mp4' if kind == 'video' else 'jpg'}"
             download(item["url"], path)
             used.add(item["id"])
-            media.append({"kind": kind, "path": path, "credit": item["credit"], "source": source})
+            media[i] = {"kind": kind, "path": path, "credit": item["credit"], "source": source}
         else:
             log(f"  scene {i + 1}: nothing found for {queries}, using a plain background")
             path = folder / f"source{i + 1}.jpg"
             make_card(sc["narration"], path)
-            media.append({"kind": "photo", "path": path, "credit": "", "source": ""})
+            media[i] = {"kind": "photo", "path": path, "credit": "", "source": ""}
     return media
 
 
@@ -960,20 +1034,40 @@ def credit_line(media):
 
 
 # ----------------------------------------------------------------------------- commands
+def set_output(**kv):
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+            for k, v in kv.items():
+                f.write(f"{k}={v}\n")
+
+
 def cmd_make():
+    import stories
     model = pick_model()
     log("Models:", model)
     rows = read_topics()
+    today = stories.today_ist()
+    posting = bool(os.environ.get("IG_ACCESS_TOKEN", "").strip())
+    done = [r for r in rows if r.get("date") == today and r["status"].strip() in (("posted",) if posting else ("made", "posted"))]
+    if done and os.environ.get("FORCE_NEW") != "1":
+        log(f"Today's reel ({today}) is already done: {done[0]['topic']}. Nothing to do.")
+        set_output(skip="true")
+        return
     todo = [r for r in rows if r["status"].strip() == "idea"]
-    if not todo:
-        rows = refill_topics(rows, model)
-        todo = [r for r in rows if r["status"].strip() == "idea"]
+    if not todo:   # a brand-new, never-repeated story every day
+        story = stories.pick_story(
+            rows, lambda prompt, m=None: gemini_json(prompt, model),
+            lambda prompt, tools=None: gemini_text(prompt, model, json_mode=False, tools=tools), log)
+        nid = max([int(r["id"]) for r in rows if str(r["id"]).isdigit()] + [0]) + 1
+        rows.append({"id": str(nid), "status": "idea", "video": "", "posted_id": "", "date": "", **story})
+        write_topics(rows)
+        todo = [rows[-1]]
     row = todo[0]
-    log(f"Topic {row['id']}: {row['topic']}")
+    log(f"Topic {row['id']}: {row['topic']}  (source: {row.get('source') or 'invented'})")
     folder = OUT / row["id"]
     folder.mkdir(parents=True, exist_ok=True)
 
-    script = write_script(row["topic"], row["character_description"], model)
+    script = write_script(row["topic"], row["character_description"], model, row.get("seed", ""), row.get("source", ""))
     for i, sc in enumerate(script["scenes"], 1):
         log(f"  scene {i}: {sc['narration']}   [search: {sc['search']}]")
     media = fetch_footage(script, folder, row["character_description"])
@@ -985,7 +1079,9 @@ def cmd_make():
     credit = credit_line(media)
     if any(m.get("source") == "AI image" for m in media):  # pictures are AI too, say so accurately
         script["caption"] = re.sub(r"AI-narrated story", "AI-generated story", script["caption"], flags=re.I)
-    caption = script["caption"].strip() + ("\n\n" + credit if credit else "") + "\n\n" + " ".join(script["hashtags"])
+    inspired = (f"Inspired by a news report ({row['source']})." if row.get("source") else "")
+    caption = (script["caption"].strip() + ("\n\n" + inspired if inspired else "") + ("\n\n" + credit if credit else "")
+               + "\n\n" + " ".join(script["hashtags"]))
     script["footage"] = [{"kind": m["kind"], "credit": m["credit"]} for m in media]
     (folder / "script.json").write_text(json.dumps(script, indent=2, ensure_ascii=False))
     latest = OUT / "latest"
@@ -993,12 +1089,11 @@ def cmd_make():
     media_name = f"reel-{row['id']}-{int(time.time())}.mp4"
     (latest / "reel.mp4").write_bytes(video.read_bytes())
     (latest / "script.json").write_text(json.dumps(script, indent=2, ensure_ascii=False))
-    (latest / "meta.json").write_text(json.dumps({"id": row["id"], "caption": caption, "media_name": media_name}))
-    row["status"], row["video"] = "made", str(video.relative_to(ROOT))
+    (latest / "meta.json").write_text(json.dumps({"id": row["id"], "caption": caption, "media_name": media_name,
+                                                 "topic": row["topic"], "source": row.get("source", "")}))
+    row["status"], row["video"], row["date"] = "made", str(video.relative_to(ROOT)), today
     write_topics(rows)
-    if os.environ.get("GITHUB_OUTPUT"):
-        with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-            f.write(f"media_name={media_name}\n")
+    set_output(media_name=media_name, skip="false")
     log(f"Done: {video}  ({total:.1f}s)")
 
 
@@ -1047,7 +1142,14 @@ def cmd_post():
         if row["id"] == meta["id"]:
             row["status"], row["posted_id"] = "posted", p.json().get("id", "")
     write_topics(rows)
-    log("Posted. Media id:", p.json().get("id"))
+    permalink = ""
+    try:
+        permalink = requests.get(f"{root}{p.json().get('id')}", params={"fields": "permalink", "access_token": token},
+                                 timeout=60).json().get("permalink", "")
+    except Exception:
+        pass
+    (OUT / "latest" / "post.json").write_text(json.dumps({"media_id": p.json().get("id"), "permalink": permalink}))
+    log("Posted. Media id:", p.json().get("id"), permalink)
 
 
 def cmd_selftest():

@@ -2,8 +2,14 @@ name: Daily rescue reel
 
 on:
   schedule:
-    - cron: "30 3 * * *"   # 09:00 India time
+    - cron: "30 3 * * *"   # 09:00 India time: make and post today's reel
+    - cron: "30 9 * * *"   # 15:00 India time: safety retry (does nothing if today's reel is already posted)
   workflow_dispatch:
+    inputs:
+      force_new:
+        description: "Make a new reel even if today's is already posted"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -37,10 +43,16 @@ jobs:
           IMAGE_SOURCE: ${{ vars.IMAGE_SOURCE }}
           IMAGE_MODEL: ${{ vars.IMAGE_MODEL }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          FORCE_NEW: ${{ inputs.force_new && '1' || '0' }}
           TTS_VOICE: ${{ vars.TTS_VOICE }}
         run: python make_reel.py make
 
       - name: Keep the video as a downloadable artifact
+        if: ${{ steps.make.outputs.skip != 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: reel
@@ -48,7 +60,7 @@ jobs:
           retention-days: 14
 
       - name: Publish video file to the media branch (public link for Instagram)
-        if: ${{ vars.AUTO_POST == 'true' }}
+        if: ${{ steps.make.outputs.skip != 'true' && vars.AUTO_POST != 'false' }}
         run: |
           mkdir /tmp/media
           cp output/latest/reel.mp4 "/tmp/media/${{ steps.make.outputs.media_name }}"
@@ -62,7 +74,7 @@ jobs:
           git push -f origin media
 
       - name: Post to Instagram
-        if: ${{ vars.AUTO_POST == 'true' }}
+        if: ${{ steps.make.outputs.skip != 'true' && vars.AUTO_POST != 'false' }}
         env:
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
@@ -78,3 +90,15 @@ jobs:
           git config user.email "reel-bot@users.noreply.github.com"
           git add topics.csv
           git diff --cached --quiet || (git commit -m "Update topic queue" && git pull --rebase -q && git push)
+
+      - name: Email me the status
+        if: always()
+        env:
+          MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
+          MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
+          MAIL_SERVER: ${{ vars.MAIL_SERVER }}
+          RUN_STATUS: ${{ job.status }}
+          SKIPPED: ${{ steps.make.outputs.skip }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python notify.py
