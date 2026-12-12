@@ -1287,6 +1287,16 @@ def cmd_stats():
         msg = r.text[:200]
         out["notes"].append("Instagram rejected the token (expired or revoked): create a new one." if '"code":190' in r.text.replace(" ", "")
                             else f"Could not read account stats: {msg}")
+    try:   # which permissions does the saved token really have? (names only, never the token)
+        pr = requests.get(f"{root}me/permissions", params={"access_token": token}, timeout=60)
+        if pr.ok:
+            granted = sorted(x.get("permission", "") for x in pr.json().get("data", []) if x.get("status") == "granted")
+            out["permissions"] = granted
+            log("  token permissions:", granted or "(none listed)")
+        else:
+            log("  could not list token permissions:", pr.text[:160])
+    except Exception as e:
+        log("  permission check failed:", str(e)[:100])
     posts = {}
     for row in read_topics():
         mid = (row.get("posted_id") or "").strip()
