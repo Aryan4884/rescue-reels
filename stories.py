@@ -116,7 +116,7 @@ def pick_story(rows, gem_json, gem_text, log):
     used_urls = {r.get("source_url", "") for r in rows if r.get("source_url")}
     history = [r.get("topic", "") for r in rows] + [r.get("seed", "")[:160] for r in rows]
     recent = "; ".join(r.get("topic", "")[:70] for r in rows[-12:])
-    cands = [c for c in fetch_candidates(log) if c["url"] not in used_urls and not is_dup(c["title"], history)][:18]
+    cands = [c for c in fetch_candidates(log) if c["url"] not in used_urls and not is_dup(c["title"], history, 0.3)][:18]
     story = None
     if cands:
         listing = "\n".join(f"{i}. {c['title']} ({c['source']}; buzz {c['buzz']}{', trending' if c['hot'] else ''})"
@@ -127,12 +127,14 @@ def pick_story(rows, gem_json, gem_text, log):
                 "headline below that is TRENDING most right now (high 'buzz' = many outlets cover it, or it is marked "
                 "trending) and whose real story is emotional, realistic and heart-touching, wholesome (a rescue, recovery, "
                 "reunion or adoption), safe to retell without graphic harm. Any animal is fine; follow what is trending. "
-                f"Do not pick a story that repeats one of these earlier ones: {recent or 'none yet'}.{performance_hint()}\nHeadlines:\n{listing}\n\n"
+                f"Never pick a story about the SAME EVENT as one of these earlier ones, even if the headline is worded differently: {recent or 'none yet'}.{performance_hint()}\nHeadlines:\n{listing}\n\n"
                 "Return ONLY JSON: {\"index\": number, \"topic\": \"<=18 words in your own words, no names of private people\", "
                 "\"animal\": \"kind of animal\", \"character_description\": \"a gentle first name for the animal and a 30-50 "
                 "word physical description (size, fur or feather colours, marks, eyes, ears, expression) consistent with the "
                 "headline; format 'Name: a ...'\"}", None)
             c = cands[int(ch["index"])]
+            if is_dup(str(ch.get("topic", "")), history, 0.3):
+                raise ValueError("picked story repeats an earlier one")
             seed = research(c, gem_text, log)
             story = {"topic": str(ch["topic"]).strip(), "character_description": str(ch["character_description"]).strip(),
                      "source": c["source"], "source_url": c["url"], "seed": seed}

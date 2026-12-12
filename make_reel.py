@@ -1144,6 +1144,8 @@ def cmd_make():
         set_output(skip="true")
         return
     todo = [r for r in rows if r["status"].strip() == "idea"]
+    if not todo:   # today's story was made but not posted yet (post failed or run died): redo THAT story, never a new one
+        todo = [r for r in rows if r.get("date") == today and r["status"].strip() == "made"][:1]
     if not todo:   # a brand-new, never-repeated story every day
         story = stories.pick_story(
             rows, lambda prompt, m=None: gemini_json(prompt, model),
