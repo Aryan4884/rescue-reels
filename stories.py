@@ -38,12 +38,34 @@ def today_ist():
     return (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=5, minutes=30)).strftime("%Y-%m-%d")
 
 
-def fetch_candidates(log, n_queries=4):
+ANIMAL = re.compile(r"\b(dog|dogs|puppy|puppies|cat|cats|kitten|kittens|elephant|cow|cows|bull|calf|horse|pony|monkey|"
+                    r"langur|leopard|tiger|lion|bear|deer|bird|eagle|owl|parrot|peacock|turtle|tortoise|snake|goat|donkey|"
+                    r"camel|whale|dolphin|seal|panda|koala|rhino|giraffe|crocodile|animal|pet|shelter|stray)\b", re.I)
+
+
+def trending_terms(log, limit=3):
+    """Animal-related searches that are trending in India right now (Google Trends feed)."""
+    try:
+        r = requests.get("https://trends.google.com/trending/rss?geo=IN", timeout=30, headers={"User-Agent": "Mozilla/5.0"})
+        r.raise_for_status()
+        root = ET.fromstring(r.content)
+        terms = [(it.findtext("title") or "").strip() for it in root.iter("item")]
+        terms = [t for t in terms if t and ANIMAL.search(t) and not BAD_TITLE.search(t)][:limit]
+        log(f"  trending animal searches: {terms or 'none'}")
+        return terms
+    except Exception as e:
+        log(f"  trending feed unavailable: {str(e)[:100]}")
+        return []
+
+
+def fetch_candidates(log, n_queries=3):
     day = datetime.date.today().toordinal()
-    qs = [QUERIES[(day * 3 + i) % len(QUERIES)] for i in range(n_queries)]
+    base = [QUERIES[(day * 3 + i) % len(QUERIES)] for i in range(n_queries)]
+    trend = [t + " rescue" for t in trending_terms(log)]
+    qs = [(q, "3d", True) for q in trend] + [(q, "7d", False) for q in base]
     out, seen = [], set()
-    for q in qs:
-        url = ("https://news.google.com/rss/search?q=" + urllib.parse.quote(q + " when:30d") +
+    for q, when, hot in qs:
+        url = ("https://news.google.com/rss/search?q=" + urllib.parse.quote(f"{q} when:{when}") +
                "&hl=en-IN&gl=IN&ceid=IN:en")
         try:
             r = requests.get(url, timeout=30, headers={"User-Agent": "Mozilla/5.0"})
@@ -61,8 +83,11 @@ def fetch_candidates(log, n_queries=4):
             if not title or not link or link in seen or BAD_TITLE.search(title):
                 continue
             seen.add(link)
-            out.append({"title": title, "source": src or "a news report", "url": link, "query": q})
-    log(f"  found {len(out)} candidate news reports")
+            out.append({"title": title, "source": src or "a news report", "url": link, "query": q, "hot": hot})
+    for c in out:   # buzz = how many other headlines cover the same story, +3 if it came from a trending search
+        c["buzz"] = sum(1 for o in out if o is not c and similar(c["title"], o["title"]) >= 0.3) + (3 if c["hot"] else 0)
+    out.sort(key=lambda c: -c["buzz"])
+    log(f"  found {len(out)} candidate news reports; most talked-about has buzz {out[0]['buzz'] if out else 0}")
     return out
 
 
@@ -74,13 +99,15 @@ def pick_story(rows, gem_json, gem_text, log):
     cands = [c for c in fetch_candidates(log) if c["url"] not in used_urls and not is_dup(c["title"], history)][:18]
     story = None
     if cands:
-        listing = "\n".join(f"{i}. {c['title']} ({c['source']})" for i, c in enumerate(cands))
+        listing = "\n".join(f"{i}. {c['title']} ({c['source']}; buzz {c['buzz']}{', trending' if c['hot'] else ''})"
+                            for i, c in enumerate(cands))
         try:
             ch = gem_json(
                 "You choose the next story for an Instagram channel that promotes animal rescue and adoption. Pick the ONE "
-                "headline below whose real story is the most emotional, realistic and heart-touching, wholesome (a rescue, "
-                "recovery, reunion or adoption), safe to retell without graphic harm. Prefer an animal kind and setting "
-                f"that differ from the recent stories: {recent or 'none yet'}.\nHeadlines:\n{listing}\n\n"
+                "headline below that is TRENDING most right now (high 'buzz' = many outlets cover it, or it is marked "
+                "trending) and whose real story is emotional, realistic and heart-touching, wholesome (a rescue, recovery, "
+                "reunion or adoption), safe to retell without graphic harm. Any animal is fine; follow what is trending. "
+                f"Do not pick a story that repeats one of these earlier ones: {recent or 'none yet'}.\nHeadlines:\n{listing}\n\n"
                 "Return ONLY JSON: {\"index\": number, \"topic\": \"<=18 words in your own words, no names of private people\", "
                 "\"animal\": \"kind of animal\", \"character_description\": \"a gentle first name for the animal and a 30-50 "
                 "word physical description (size, fur or feather colours, marks, eyes, ears, expression) consistent with the "
