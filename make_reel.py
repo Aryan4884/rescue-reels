@@ -98,7 +98,10 @@ SYSTEM_PROMPT = (
     "caption: an Instagram caption (max 45 words) that includes the phrase 'AI-narrated story' and a call to "
     "adopt, foster, volunteer or support a registered local rescue; never ask for donations to any person or "
     "account.\n"
-    "hashtags: array of 4 relevant hashtags.\n"
+    "hashtags: array of EXACTLY 5 hashtags in this mix: one broad (#animalrescue), one niche for this kind of animal "
+    "(for example #rescuedog, #catrescue, #wildliferescue), two specific to THIS story (the animal, the event, the place), "
+    "one for the region or movement (#adoptdontshop, #indiananimalrescue or similar). Real, commonly used tags only; no "
+    "spammy tags, no banned or unrelated tags, no spaces inside a tag.\n"
     "cover_title: 3-6 words in CAPITAL-friendly plain English for the reel's thumbnail: a curiosity or emotion hook "
     "taken from this exact story (e.g. 'HE WAITED THREE DAYS FOR ONE KIND HAND'), no clickbait lies, no names of "
     "private people.\n"
@@ -217,6 +220,21 @@ def gemini_json(prompt, models=None):
     return json.loads(text)
 
 
+def tags_clean(tags):
+    out = []
+    for t in tags:
+        t = "#" + re.sub(r"[^0-9A-Za-z_]", "", str(t))
+        if len(t) > 2 and len(t) <= 30 and t.lower() not in [x.lower() for x in out] and not re.search(
+                r"follow|like4like|l4l|f4f|followforfollow|viral|fyp", t, re.I):
+            out.append(t)
+    for extra in ("#animalrescue", "#adoptdontshop", "#rescueanimals"):   # top up to 5 with safe broad tags
+        if len(out) >= 5:
+            break
+        if extra.lower() not in [x.lower() for x in out]:
+            out.append(extra)
+    return out[:5]
+
+
 def clean_script(s):
     """Validate the story, repair small issues, enforce channel rules. Raises ValueError to trigger a retry."""
     scenes = s.get("scenes")
@@ -253,7 +271,7 @@ def clean_script(s):
     except (TypeError, ValueError):
         cs = 3
     result = {"scenes": out, "caption": caption, "cover_title": ct, "cover_scene": cs,
-              "hashtags": [t if t.startswith("#") else "#" + t.lstrip("#") for t in map(str, tags)][:5]}
+              "hashtags": tags_clean(tags)}
     blob = json.dumps(result).lower()
     for pat in BANNED:
         if re.search(pat, blob):
