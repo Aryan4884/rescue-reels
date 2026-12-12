@@ -147,7 +147,7 @@ def pick_model():
     return ordered[:6]
 
 
-def gemini_text(prompt, models, json_mode=True, timeout=200, temperature=None, tools=None, fast=False):
+def gemini_text(prompt, models, json_mode=True, timeout=200, temperature=None, tools=None, fast=False, attempts=4):
     """Call the first Gemini model that answers. Survives slow responses (read timeouts), 429/5xx and
     model-specific errors by retrying and then moving on to the next model."""
     if isinstance(models, str):
@@ -165,7 +165,7 @@ def gemini_text(prompt, models, json_mode=True, timeout=200, temperature=None, t
     last = "no model tried"
     for model in models:
         timeouts = 0
-        for attempt in range(4):
+        for attempt in range(attempts):
             try:
                 r = requests.post(f"{GEMINI}/models/{model}:generateContent", headers=gemini_headers(),
                                   data=json.dumps(body), timeout=(20, timeout))
@@ -1057,7 +1057,7 @@ def cmd_make():
     if not todo:   # a brand-new, never-repeated story every day
         story = stories.pick_story(
             rows, lambda prompt, m=None: gemini_json(prompt, model),
-            lambda prompt, tools=None: gemini_text(prompt, model, json_mode=False, tools=tools), log)
+            lambda prompt, tools=None: gemini_text(prompt, model[:2], json_mode=False, tools=tools, attempts=1, timeout=60), log)
         nid = max([int(r["id"]) for r in rows if str(r["id"]).isdigit()] + [0]) + 1
         rows.append({"id": str(nid), "status": "idea", "video": "", "posted_id": "", "date": "", **story})
         write_topics(rows)
