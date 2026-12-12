@@ -25,6 +25,16 @@ def build():
     lines = [f"Status: {status}", f"Story: {meta.get('topic', '(not created)')}",
              f"Source: {meta.get('source') or 'invented'}", f"Instagram: {post.get('permalink') or 'not posted'}",
              f"Caption:\n{meta.get('caption', '')[:600]}", "", f"Run details and video download: {run_url}"]
+    st = json.loads((OUT / "stats.json").read_text()) if (OUT / "stats.json").exists() else {}
+    if st.get("ok"):
+        ch = st.get("follower_change")
+        lines += ["", "CHANNEL GROWTH",
+                  f"Followers: {st.get('followers')}" + (f" ({ch:+d} since last check)" if ch is not None else ""),
+                  f"Reels on the account: {st.get('media_count')}  |  reels with insights: {st.get('posts', 0)}"]
+        if st.get("days_since_post", 0) >= 2:
+            lines.append(f"WARNING: no reel posted for {st['days_since_post']} days.")
+    for n in st.get("notes", []):
+        lines.append(f"NOTE: {n}")
     if status != "success":
         lines.insert(1, "Open the run link above and paste the red error lines to Claude to get it fixed.")
     return subj, "\n".join(lines)

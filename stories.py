@@ -91,6 +91,26 @@ def fetch_candidates(log, n_queries=3):
     return out
 
 
+def performance_hint(path="post_metrics.json"):
+    """Short note on which earlier reels performed best/worst, fed to the story picker."""
+    import json, os
+    if not os.path.exists(path):
+        return ""
+    try:
+        d = json.load(open(path))
+    except Exception:
+        return ""
+    def score(m):
+        return int(m.get("reach") or 0) + 5 * int(m.get("shares") or 0) + 3 * int(m.get("saved") or 0) + 2 * int(m.get("comments") or 0)
+    ranked = sorted(d.values(), key=score, reverse=True)
+    if len(ranked) < 3:
+        return ""
+    best = "; ".join(f"{m['topic'][:70]} (reach {m.get('reach')}, shares {m.get('shares')}, saves {m.get('saved')})" for m in ranked[:3])
+    worst = "; ".join(m["topic"][:60] for m in ranked[-2:])
+    return (f"\nPerformance of our earlier reels: best were: {best}. Weakest were: {worst}. Lean towards the kind of "
+            "emotion, animal and angle of the best ones when the choice is otherwise close, but never repeat a story.")
+
+
 def pick_story(rows, gem_json, gem_text, log):
     """Return a dict: topic, character_description, source, source_url, seed. Never repeats earlier stories."""
     used_urls = {r.get("source_url", "") for r in rows if r.get("source_url")}
@@ -107,7 +127,7 @@ def pick_story(rows, gem_json, gem_text, log):
                 "headline below that is TRENDING most right now (high 'buzz' = many outlets cover it, or it is marked "
                 "trending) and whose real story is emotional, realistic and heart-touching, wholesome (a rescue, recovery, "
                 "reunion or adoption), safe to retell without graphic harm. Any animal is fine; follow what is trending. "
-                f"Do not pick a story that repeats one of these earlier ones: {recent or 'none yet'}.\nHeadlines:\n{listing}\n\n"
+                f"Do not pick a story that repeats one of these earlier ones: {recent or 'none yet'}.{performance_hint()}\nHeadlines:\n{listing}\n\n"
                 "Return ONLY JSON: {\"index\": number, \"topic\": \"<=18 words in your own words, no names of private people\", "
                 "\"animal\": \"kind of animal\", \"character_description\": \"a gentle first name for the animal and a 30-50 "
                 "word physical description (size, fur or feather colours, marks, eyes, ears, expression) consistent with the "

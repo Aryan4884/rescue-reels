@@ -1261,6 +1261,72 @@ def cmd_post():
     log("Posted. Media id:", p.json().get("id"), permalink)
 
 
+def ig_root(token, uid):
+    ver = os.environ.get("IG_GRAPH_VERSION", "")
+    host = os.environ.get("IG_API_HOST", "").strip() or ("graph.instagram.com" if token.startswith("IG") else "graph.facebook.com")
+    return f"https://{host}/{ver + '/' if ver else ''}", uid or "me"
+
+
+def cmd_stats():
+    """Record followers + per-reel insights (reach, shares, saves...) so the channel's growth is tracked and the next
+    stories can lean towards what works. Never fails the run."""
+    import datetime
+    token = os.environ.get("IG_ACCESS_TOKEN", "").strip()
+    if not token:
+        log("No Instagram token: skipping stats.")
+        return
+    root, uid = ig_root(token, os.environ.get("IG_USER_ID", "").strip())
+    out = {"date": datetime.date.today().isoformat(), "ok": False, "notes": []}
+    r = requests.get(f"{root}{uid}", params={"fields": "username,followers_count,media_count", "access_token": token}, timeout=60)
+    if r.ok:
+        d = r.json()
+        out.update(ok=True, followers=d.get("followers_count"), media_count=d.get("media_count"), username=d.get("username"))
+    else:
+        msg = r.text[:200]
+        out["notes"].append("Instagram rejected the token (expired or revoked): create a new one." if '"code":190' in r.text.replace(" ", "")
+                            else f"Could not read account stats: {msg}")
+    posts = {}
+    for row in read_topics():
+        mid = (row.get("posted_id") or "").strip()
+        if not mid:
+            continue
+        got = {}
+        for metrics in ("reach,views,likes,comments,shares,saved,total_interactions,ig_reels_avg_watch_time",
+                        "reach,views,likes,comments,shares,saved", "reach,likes,comments,shares,saved"):
+            q = requests.get(f"{root}{mid}/insights", params={"metric": metrics, "access_token": token}, timeout=60)
+            if q.ok:
+                for m in q.json().get("data", []):
+                    v = m.get("values", [{}])[0].get("value", m.get("total_value", {}).get("value"))
+                    got[m["name"]] = v
+                break
+            if "instagram_manage_insights" in q.text or '"code":10' in q.text.replace(" ", "") or '"code":200' in q.text.replace(" ", ""):
+                out["notes"].append("Insights need the instagram_manage_insights permission: add it to the configuration and make a new token.")
+                break
+        if got:
+            posts[mid] = {"topic": row["topic"], "date": row.get("date", ""), "source": row.get("source", ""), **got}
+    out["posts"] = len(posts)
+    # growth history: one line per day
+    hist = ROOT / "metrics.csv"
+    rows = []
+    if hist.exists():
+        rows = [l for l in hist.read_text().splitlines()[1:] if l and not l.startswith(out["date"])]
+    prev = rows[-1].split(",") if rows else None
+    if out.get("followers") is not None:
+        rows.append(f"{out['date']},{out['followers']},{out.get('media_count', '')},"
+                    f"{sum(int(p.get('reach') or 0) for p in posts.values())}")
+        hist.write_text("date,followers,media_count,total_reach_all_reels\n" + "\n".join(rows) + "\n")
+        if prev and prev[1].isdigit():
+            out["follower_change"] = out["followers"] - int(prev[1])
+    if posts:
+        (ROOT / "post_metrics.json").write_text(json.dumps(posts, indent=1, ensure_ascii=False))
+    last = max((r.get("date", "") for r in read_topics() if r["status"] == "posted"), default="")
+    if last:
+        out["days_since_post"] = (datetime.date.today() - datetime.date.fromisoformat(last)).days
+    (OUT / "latest").mkdir(parents=True, exist_ok=True)
+    (OUT / "latest" / "stats.json").write_text(json.dumps(out, indent=1))
+    log("Stats:", json.dumps({k: v for k, v in out.items() if k != "posts"}), "| reels with insights:", len(posts))
+
+
 def cmd_selftest():
     """Offline test: stand-in footage (portrait video, short landscape video, photo, plain card), stand-in
     voice, real music and mixing."""
@@ -1297,4 +1363,4 @@ def cmd_selftest():
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    {"make": cmd_make, "post": cmd_post, "selftest": cmd_selftest}.get(cmd, lambda: sys.exit(__doc__))()
+    {"make": cmd_make, "post": cmd_post, "stats": cmd_stats, "selftest": cmd_selftest}.get(cmd, lambda: sys.exit(__doc__))()
