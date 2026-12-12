@@ -95,10 +95,17 @@ SYSTEM_PROMPT = (
     "animals and objects exactly as in reality, never distorted or cartoonishly exaggerated. The scene must look clearly different from the previous one (new place, new framing) while "
     "the story continues. Whenever the animal appears, describe it with exactly these words: {CHARACTER}. "
     "Keep the bottom third of the picture calm for captions. No text, logos, injury, cruelty or blood.\n"
-    "caption: an Instagram caption (max 45 words) that includes the phrase 'AI-narrated story' and a call to "
-    "adopt, foster, volunteer or support a registered local rescue; never ask for donations to any person or "
-    "account.\n"
-    "hashtags: array of 4 relevant hashtags.\n"
+    "caption: an Instagram caption (max 60 words) built for reach: (1) the FIRST LINE is a curiosity or emotion hook of "
+    "at most 12 words (it is all that shows before 'more'); (2) two or three short lines that retell the heart of the "
+    "story using natural SEARCH KEYWORDS people type (the animal kind, the place if the report names one, 'rescue', "
+    "'adopt', 'foster'); (3) one engaging question that invites a comment, e.g. 'Would you have stopped to help?'; "
+    "(4) a nudge to save or share; (5) the phrase 'AI-narrated story'. Plain, warm language, at most 2 emojis. Always "
+    "invite adopt, foster, volunteer or support a registered local rescue; never ask for donations to any person or "
+    "account; no 'follow for follow' or other engagement bait.\n"
+    "hashtags: array of EXACTLY 5 hashtags in this mix: one broad (#animalrescue), one niche for this kind of animal "
+    "(for example #rescuedog, #catrescue, #wildliferescue), two specific to THIS story (the animal, the event, the place), "
+    "one for the region or movement (#adoptdontshop, #indiananimalrescue or similar). Real, commonly used tags only; no "
+    "spammy tags, no banned or unrelated tags, no spaces inside a tag.\n"
     "cover_title: 3-6 words in CAPITAL-friendly plain English for the reel's thumbnail: a curiosity or emotion hook "
     "taken from this exact story (e.g. 'HE WAITED THREE DAYS FOR ONE KIND HAND'), no clickbait lies, no names of "
     "private people.\n"
@@ -217,6 +224,21 @@ def gemini_json(prompt, models=None):
     return json.loads(text)
 
 
+def tags_clean(tags):
+    out = []
+    for t in tags:
+        t = "#" + re.sub(r"[^0-9A-Za-z_]", "", str(t))
+        if len(t) > 2 and len(t) <= 30 and t.lower() not in [x.lower() for x in out] and not re.search(
+                r"follow|like4like|l4l|f4f|followforfollow|viral|fyp", t, re.I):
+            out.append(t)
+    for extra in ("#animalrescue", "#adoptdontshop", "#rescueanimals"):   # top up to 5 with safe broad tags
+        if len(out) >= 5:
+            break
+        if extra.lower() not in [x.lower() for x in out]:
+            out.append(extra)
+    return out[:5]
+
+
 def clean_script(s):
     """Validate the story, repair small issues, enforce channel rules. Raises ValueError to trigger a retry."""
     scenes = s.get("scenes")
@@ -253,7 +275,7 @@ def clean_script(s):
     except (TypeError, ValueError):
         cs = 3
     result = {"scenes": out, "caption": caption, "cover_title": ct, "cover_scene": cs,
-              "hashtags": [t if t.startswith("#") else "#" + t.lstrip("#") for t in map(str, tags)][:5]}
+              "hashtags": tags_clean(tags)}
     blob = json.dumps(result).lower()
     for pat in BANNED:
         if re.search(pat, blob):
