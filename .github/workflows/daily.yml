@@ -2,8 +2,13 @@ name: Daily rescue reel
 
 on:
   schedule:
-    - cron: "30 3 * * *"   # 09:00 India time: make and post today's reel
-    - cron: "30 9 * * *"   # 15:00 India time: safety retry (does nothing if today's reel is already posted)
+    # Several off-peak slots (UTC minutes avoid the busy :00/:30). Each does nothing if today's reel is already done,
+    # so GitHub's habit of delaying or dropping scheduled runs cannot make us miss a whole day.
+    - cron: "7 2 * * *"    # 07:37 India
+    - cron: "37 4 * * *"   # 10:07 India
+    - cron: "11 6 * * *"   # 11:41 India
+    - cron: "43 8 * * *"   # 14:13 India
+    - cron: "19 10 * * *"  # 15:49 India
   workflow_dispatch:
     inputs:
       force_new:
