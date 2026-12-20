@@ -1143,6 +1143,20 @@ def cmd_make():
         log(f"Today's reel ({today}) is already done: {done[0]['topic']}. Nothing to do.")
         set_output(skip="true")
         return
+    if posting and os.environ.get("SKIP_PREFLIGHT") != "1":   # do not burn 15 minutes building a reel Instagram will refuse
+        root, uid = ig_root(os.environ["IG_ACCESS_TOKEN"].strip(), os.environ.get("IG_USER_ID", "").strip())
+        try:
+            pr = requests.get(f"{root}{uid}", params={"fields": "id", "access_token": os.environ["IG_ACCESS_TOKEN"].strip()}, timeout=45)
+            bad = pr.status_code != 200 and any(k in pr.text.replace(" ", "") for k in ('"code":200', '"code":190', '"code":10', "5258005"))
+        except requests.exceptions.RequestException:
+            bad, pr = False, None
+        if bad:
+            msg = f"Instagram is refusing this app/token right now: {pr.text[:220]}"
+            log(msg)
+            (OUT / "latest").mkdir(parents=True, exist_ok=True)
+            (OUT / "latest" / "blocked.txt").write_text(msg)
+            set_output(skip="true", blocked="true")
+            sys.exit("No reel made: " + msg)
     todo = [r for r in rows if r["status"].strip() == "idea"]
     if not todo:   # today's story was made but not posted yet (post failed or run died): redo THAT story, never a new one
         todo = [r for r in rows if r.get("date") == today and r["status"].strip() == "made"][:1]

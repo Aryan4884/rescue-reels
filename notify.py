@@ -14,6 +14,10 @@ def build():
     meta = json.loads((OUT / "meta.json").read_text()) if (OUT / "meta.json").exists() else {}
     post = json.loads((OUT / "post.json").read_text()) if (OUT / "post.json").exists() else {}
     run_url = os.environ.get("RUN_URL", "")
+    if (OUT / "blocked.txt").exists():
+        return ("Reel NOT made: Instagram is blocking API access",
+                (OUT / "blocked.txt").read_text() + "\n\nWhat to check: Meta Business Support Home, the app's alerts in "
+                "developers.facebook.com, Instagram Settings > Account status. Then make a new token.\nRun: " + run_url)
     if skipped:
         return "Reel: already done today (no new reel made)", f"Today's reel was already posted.\nRun: {run_url}"
     if status == "success" and post.get("permalink"):
