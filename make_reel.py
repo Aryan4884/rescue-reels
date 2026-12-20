@@ -1293,6 +1293,11 @@ def cmd_stats():
         return
     root, uid = ig_root(token, os.environ.get("IG_USER_ID", "").strip())
     out = {"date": datetime.date.today().isoformat(), "ok": False, "notes": []}
+    hist0 = ROOT / "metrics.csv"
+    if os.environ.get("FORCE_STATS") != "1" and hist0.exists() and any(
+            l.startswith(out["date"] + ",") for l in hist0.read_text().splitlines()):
+        log("Stats were already collected today; not calling Instagram again.")   # at most one stats pass per day
+        return
     r = requests.get(f"{root}{uid}", params={"fields": "username,followers_count,media_count", "access_token": token}, timeout=60)
     if r.ok:
         d = r.json()
@@ -1311,11 +1316,12 @@ def cmd_stats():
             log("  could not list token permissions:", pr.text[:160])
     except Exception as e:
         log("  permission check failed:", str(e)[:100])
-    posts = {}
-    for row in read_topics():
+    posts, no_insights = {}, False
+    recent = [r for r in read_topics() if (r.get("posted_id") or "").strip()][-7:]   # only the 7 newest reels
+    for row in recent:
         mid = (row.get("posted_id") or "").strip()
-        if not mid:
-            continue
+        if no_insights:
+            break
         got = {}
         for metrics in ("reach,views,likes,comments,shares,saved,total_interactions,ig_reels_avg_watch_time",
                         "reach,views,likes,comments,shares,saved", "reach,likes,comments,shares,saved"):
@@ -1327,6 +1333,7 @@ def cmd_stats():
                 break
             if "instagram_manage_insights" in q.text or '"code":10' in q.text.replace(" ", "") or '"code":200' in q.text.replace(" ", ""):
                 out["notes"].append("Insights need the instagram_manage_insights permission: add it to the configuration and make a new token.")
+                no_insights = True      # known to fail: stop asking, do not hammer the API
                 break
         if got:
             posts[mid] = {"topic": row["topic"], "date": row.get("date", ""), "source": row.get("source", ""), **got}
